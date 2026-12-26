@@ -1,0 +1,25 @@
+schema_version = "1.0.0"
+
+id = "motion_layers"
+version = "2026.12.26"
+name = "MotionLayers"
+tagline = "Layer-based 2D/3D motion graphics studio inside Blender"
+maintainer = "MotionLayers Contributors"
+type = "add-on"
+
+# Compatible with Blender 4.2 LTS through Blender 5.x (5.0 - 5.3+)
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+tags = [
+  "Animation",
+  "Compositing",
+  "Render",
+  "3D View",
+]
+
+[permissions]
+files = "Save/load project templates, fonts, media assets, and rendered exports"

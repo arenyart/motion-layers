@@ -1,0 +1,78 @@
+# MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.26)
+
+**MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **54 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, and native `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
+
+## Screenshots
+
+### Motion Studio Workspace (Default Layout)
+![MotionLayers Default Workspace](docs/studio_workspace.png)
+*Redesigned AE CC top tools bar with grouped borderless icons and `GPU FX` toggle, Project bin tree, Composition Viewer with safe guides & live RAM Preview FPS readout, Character & Blender Text controls, and GPU Layer Timeline with green RAM cache bar.*
+
+### Blender Real-Time GPU Compositor Effects & Animated Masks
+![MotionLayers Effects & GPU Compositor](docs/effects_compositor.png)
+*All 24 native Blender Real-Time GPU Compositor effects in Effects & Presets, stacked Effect Controls on an Adjustment Layer, and keyframeable `Mask Path` (`Key 4 pts`) in the Timeline.*
+
+### Timeline Box Select, Multi-Keyframe Editing & Animation Workspace
+![MotionLayers Timeline Box Select](docs/timeline_box_select.png)
+*Marquee Box Select across multiple properties and layers (`Shift` to add, drag to move together, `F9` Easy Ease, `Delete` to remove).*
+
+## Installation
+
+1. Download `motion_layers-2026.12.26.zip`.
+2. In Blender (**4.2 LTS – 5.x**): **Edit → Preferences → Get Extensions** → click the top-right dropdown arrow (`v`) → **Install from Disk...** → select `motion_layers-2026.12.26.zip`.
+3. Enable **MotionLayers Studio**.
+4. Click **Motion Studio** in Blender's top bar to enter the After Effects-style workspace (click **Blender** anytime to return).
+
+## Key Features
+
+### Authentic After Effects Interface & High-Performance GPU UI
+- **Native Blender Top Bar Integration**: `Composition | Layer | Effect | Animation | Studio` menus plus File/Edit/Render/Window/Help hooks and a single `Blender | Motion Studio` mode switcher integrated directly into Blender's top bar.
+- **Redesigned AE Top Tools Bar**: Flat dark AE CC chrome with borderless grouped tool icons (`Select V · Hand H · Zoom Z` | `Rotate W · Pan Behind Y` | `Shape Q · Pen G · Type T`) and live hover tooltips, a compact `+ New ▾` dropdown with color-coded quick-layer pills (`Text`, `Shape`, `Solid`, `Adj`), a 1-click **`GPU FX`** toggle for Blender's Real-Time Viewport Compositor, and bottom-underlined Workspace Switcher tabs (`Default | Effects | Animation | Text`).
+- **AE 2025 Smooth & Scrubby Viewport Zooming**: Continuous multiplicative scroll-wheel zooming centered directly on the cursor (`Shift+Wheel` for fine zoom), **Scrubby Zoom** with the Zoom Tool (`Z`) or `Ctrl+Alt+Drag` from any tool (drag right/up to zoom in smoothly, left/down to zoom out, pinned to the exact click point with an anchor reticle and live `%` HUD pill), plus a live continuous magnification `%` readout in the Viewer bar.
+- **Dockable AE Panels**: Left Dock (`Project | Effect Controls | Properties`), Right Dock (`Info | Preview | Align | Character | Effects & Presets`), Bottom Dock (`Timeline | Render Queue`), and Center Composition Viewer with camera-locked Safe Guides, 8 resize handles, Null object gizmos, and live AE-style FPS Indicator.
+- **Batched GPU UI Rendering**: Painter-order `SMOOTH_COLOR` 2D draw batching, cached built-in GPU shaders & text measurements, and smart idle `MOUSEMOVE` redraw throttling keep the UI responsive at high frame rates.
+- **RAM Preview Caching (`Numpad 0`)**: Real-time frame caching with an AE-style green cache bar on the Timeline, automatic invalidation on edits, and live FPS readout (`realtime` / `not realtime`).
+
+### Timeline Editing, Box Select & Universal Delete
+- **Marquee Box Select & Multi-Keyframe Editing**: Click-drag in empty Timeline track space to box-select multiple keyframes across properties and layers (`Shift` to add/toggle). Drag any selected keyframe to move the entire selection together without collisions, or press **`F9`** to apply Easy Ease to the selected keyframes.
+- **Universal Delete (`Delete` / `Backspace`)**: Removes whatever is currently selected in priority order: selected keyframes → selected mask → selected effect → active layer → selected custom Project folder.
+- **Direct Scrubbing & Inline Numeric Editing**: Click or drag in the Time Ruler or CTI line to scrub (`Ctrl+Click` the blue Timecode to toggle SMPTE Timecode ↔ Frame Numbers); scrub or click-to-type any property value (`Tab` cycles X → Y → Z).
+
+### Animated Masks & Pen Tool (`G`)
+- **Click-by-Click Pen Tool (`G`)**: Click points directly in the Viewer to draw custom freeform mask paths with a live rubber-band preview, green close ring on the first vertex, `Enter`/Right-Click to close, `Backspace` to undo the last vertex, and `Esc` to cancel (`Shift+Drag` for Ellipse, `Ctrl+Drag` for Rectangle).
+- **Keyframeable Mask Points (`M`)**: Every mask exposes **`Mask Path`** in the Timeline. Click its stopwatch (or `Key Path` / `Key N pts`) to keyframe vertices (automatically converting parametric shapes to editable vertex paths), then scrub to another frame and drag any vertex live in the Viewer to morph and auto-keyframe the path.
+
+### 54 GPU Shader, Geometry & Blender Real-Time Compositor Effects
+- **Compositor (GPU) — 24 Native Blender Real-Time Compositor Effects** *(usable on Adjustment Layers or any regular layer, running live on GPU in the 3D Viewport)*:
+  - *Glare & Optics*: Glare / Streaks, Fog Glow / Bloom, Lens Ghosts / Flare, Lens Distortion & Dispersion, Sun Beams / God Rays.
+  - *Blur & Filter*: Bokeh Blur, Bilateral Blur, Defocus / Lens Blur, Kuwahara Painterly, Dilate / Erode, Despeckle, Anti-Aliasing (SMAA), Edge Detect / Sobel, Emboss / Relief, Denoise.
+  - *Color & Tone*: Color Balance 3-Way (Lift / Gamma / Gain), Tone Map HDR, Color Correction (Master Saturation / Contrast / Gamma / Gain), Black & White.
+  - *Keying & Transform*: Chroma Key / Green Screen, Luminance Key, Color Spill Suppress, Flip / Mirror, Transform / Pan & Zoom.
+- **Blur & Sharpen (4)**: Gaussian Blur, Directional Blur, Radial Zoom Blur, Unsharp Mask / Sharpen.
+- **Glow & Stylize (7)**: Glow, Neon Glow, Drop Shadow, Outer Glow / Edge Rim, Posterize, Threshold, Mosaic / Pixelate.
+- **Generate (5)**: Gradient Ramp, 4-Color Gradient, Fill Color, Grid / Tech Pattern, Fractal Plasma.
+- **Color Correction (7)**: Brightness & Contrast, Hue / Saturation, Exposure & Gamma, Levels, Tint (Duotone), Tritone, Invert.
+- **Distort & Glitch (4)**: RGB Split (Chromatic), Digital Glitch, Turbulent Displace, Wave Warp.
+- **Film & Finish (3)**: Film Grain, Vignette, CRT Scanlines.
+
+### Layers, Typography, Compositions & After Effects File Support
+- **All 9 Layer Types**: Text (double-click directly in the Viewer for live on-canvas editing, full Blender font picker, Bold/Italic/Small Caps/Align/Tracking/Line Spacing controls + 10 per-character Text Animators), Shape (8 vector primitives with Fill, Stroke & animated Stroke Trim), Solid, Image, Video, Null (with interactive Viewer gizmo), Adjustment Layer, Reflective Floor, and Pre-Comp.
+- **One-Click 3D Occlusion (`3D` Switch) & Parenting**: Toggle any 2D layer into 3D space while preserving visual placement so 3D geometry naturally occludes motion graphics, or parent layers directly to any 3D object or Null.
+- **14 Blend Modes & Track Mattes**: Normal, Multiply, Screen, Add, Overlay, Soft Light, Hard Light, Darken, Lighten, Color Dodge, Color Burn, Difference, Exclusion, Color — plus Alpha / Alpha Inverted / Luma / Luma Inverted track mattes.
+- **Multi-Compositions & Nested Pre-Comps**: Create compositions (`Ctrl+N`), switch Comp tabs in the Viewer or Project panel, nest Comps (`+Use`), and Pre-Compose (`Ctrl+Shift+C`) with live Blender Collection Instancing. Double-click any `PRECOMP` layer to step inside it.
+- **Native After Effects Import & Export (`.aep` / `.aet` / `.aepx` / `.jsx`)**: Import binary `.aep`/`.aet` and XML `.aepx` projects via **File → Import → Adobe After Effects Project**, and export compositions via **File → Export → Adobe After Effects Project** (`.aepx` XML, `.aep` binary, or `.jsx` ExtendScript).
+
+## Key Shortcuts
+| Shortcut | Action |
+|---|---|
+| `V` / `H` / `Z` / `W` / `Y` | Select / Hand / Zoom / Rotate / Pan Behind (Anchor) |
+| `Q` / `G` / `Ctrl+T` | Shape Tool / Pen (Mask) Tool / Type Tool |
+| `P` / `S` / `R` / `T` / `A` / `M` / `U` | Reveal Position / Scale / Rotation / Opacity / Anchor / Masks / Animated (`Shift` adds) |
+| `F9` | Easy Ease selected keyframes (or active layer keyframes) |
+| `Delete` / `Backspace` | Universal Delete (selected keyframes → mask → effect → layer → folder) |
+| `Numpad 0` / `Space` | RAM Preview Cache & Playback / Live Playback |
+| `Ctrl+N` / `Ctrl+K` / `Ctrl+M` | New Comp / Comp Settings / Add to Render Queue |
+| `Ctrl+Y` / `Ctrl+Alt+Y` | New Solid / New Adjustment Layer |
+| `Ctrl+Shift+C` / `Ctrl+Shift+D` | Pre-Compose / Split Layer at CTI |
+| `[` / `]` · `Alt+[` / `Alt+]` | Move Layer In/Out · Trim Layer In/Out |
+| `B` / `N` · `J` / `K` | Set Work Area Start/End · Jump Prev/Next Keyframe |
