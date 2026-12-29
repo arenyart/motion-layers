@@ -344,7 +344,8 @@ def evaluate_text_animator(scene: bpy.types.Scene, layer, frame: float) -> None:
     rs_norm = (float(anim.range_start) + float(anim.range_offset)) / 100.0
     re_norm = (float(anim.range_end) + float(anim.range_offset)) / 100.0
     lo_r, hi_r = min(rs_norm, re_norm), max(rs_norm, re_norm)
-    ramp = max(0.06, max(0.0, min(0.95, float(anim.stagger))) * 0.35)
+    stagger_clamped = max(0.0, min(0.95, float(anim.stagger)))
+    char_dur_norm = max(1e-4, 1.0 - stagger_clamped)
 
     for order_i, cobj in enumerate(char_objs):
         bx = float(cobj.get("ml_base_x", 0.0))
@@ -352,18 +353,16 @@ def evaluate_text_animator(scene: bpy.types.Scene, layer, frame: float) -> None:
         cnorm = float(cobj.get("ml_char_norm", 0.0))
 
         if range_keyed:
-            char_norm = order_i / max(1, total - 1) if total > 1 else 0.0
             if hi_r <= lo_r + 1e-4:
                 p = 1.0
-            elif char_norm <= lo_r:
-                p = 1.0
-            elif char_norm >= hi_r:
-                p = 1.0
             else:
-                # Smoothly animate characters as lo_r sweeps from 0.0 -> 1.0 across the text
-                dist = (char_norm - lo_r) / ramp
-                raw_t = max(0.0, min(1.0, 1.0 - dist))
-                p = eval_ease(raw_t, anim.ease_type)
+                u = order_i / max(1, total - 1) if total > 1 else 0.0
+                # Left-to-right reveal as lo_r (Range Start + Offset) sweeps 0.0 -> 1.0
+                t_lo = max(0.0, min(1.0, (lo_r - u * stagger_clamped) / char_dur_norm))
+                # Right-to-left reveal as hi_r (Range End + Offset) sweeps 1.0 -> 0.0
+                u_rev = (1.0 - u) if total > 1 else 0.0
+                t_hi = max(0.0, min(1.0, ((1.0 - hi_r) - u_rev * stagger_clamped) / char_dur_norm))
+                p = eval_ease(max(t_lo, t_hi), anim.ease_type)
         else:
             p = compute_char_progress(
                 char_index=order_i,
