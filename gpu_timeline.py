@@ -349,10 +349,12 @@ class TimelineLayout:
                                 })
                                 y_cursor = py_bot
 
-                # 2. Animated Text Animator parameters (revealed cleanly on U or when keyframed!)
+                # 2. Text Animator parameters (all controls exposed when enabled; animated-only on U reveal!)
                 if layer.layer_type == "TEXT":
                     ta_anim_params = animation.get_animated_text_anim_params(scene, idx)
-                    if ta_anim_params:
+                    ta_enabled = bool(getattr(layer.text_animator, "enabled", False))
+                    show_ta = (ta_enabled and not anim_only) or bool(ta_anim_params)
+                    if show_ta:
                         added_fx_or_ta = True
                         ty_top = y_cursor
                         ty_bot = ty_top - 20
@@ -365,7 +367,7 @@ class TimelineLayout:
                         })
                         y_cursor = ty_bot
                         for p_lbl, p_attr, p_kind, p_step, p_min, p_max, p_fmt in ae_studio_ui.TEXT_ANIM_PARAM_SPECS:
-                            if p_attr not in ta_anim_params:
+                            if anim_only and p_attr not in ta_anim_params:
                                 continue
                             py_top = y_cursor
                             py_bot = py_top - PROP_ROW_H
@@ -1799,7 +1801,11 @@ def _resolve_timeline_target(scene, lw: float, lh: float, rx: float, ry: float, 
 
 def handle_timeline_event(context, event, rx: float, ry: float, region, drag_state: dict, ui_state: ae_studio_ui.StudioUIState) -> bool:
     """Process mouse/wheel events inside whichever dynamic dock frame hosts Timeline or Render Queue."""
-    if getattr(event, "type", "").startswith("TIMER"):
+    etype = getattr(event, "type", "")
+    if etype.startswith("TIMER"):
+        return False
+    # Never swallow keyboard shortcuts when hovering over the Timeline!
+    if not drag_state.get("mode") and etype not in ae_studio_ui._MOUSE_EVENTS:
         return False
     scene = context.scene
     if scene is None or not hasattr(scene, "motion_layers") or region is None:
@@ -2313,8 +2319,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
             # LAYER ROW clicks
             ml.active_layer_index = idx
             _SELECTED_TIMELINE_ITEM.clear()
-            if rx < layout.left_w:
-                _SELECTED_KEYFRAMES.clear()
+            _SELECTED_KEYFRAMES.clear()
             if layer.object_ref is not None:
                 try:
                     for o in scene.objects:

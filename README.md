@@ -1,4 +1,4 @@
-# MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.26)
+# MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.28)
 
 **MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **54 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, and native `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
 
@@ -18,8 +18,8 @@
 
 ## Installation
 
-1. Download `motion_layers-2026.12.26.zip`.
-2. In Blender (**4.2 LTS – 5.x**): **Edit → Preferences → Get Extensions** → click the top-right dropdown arrow (`v`) → **Install from Disk...** → select `motion_layers-2026.12.26.zip`.
+1. Download `motion_layers-2026.12.28.zip`.
+2. In Blender (**4.2 LTS – 5.x**): **Edit → Preferences → Get Extensions** → click the top-right dropdown arrow (`v`) → **Install from Disk...** → select `motion_layers-2026.12.28.zip`.
 3. Enable **MotionLayers Studio**.
 4. Click **Motion Studio** in Blender's top bar to enter the After Effects-style workspace (click **Blender** anytime to return).
 
@@ -65,14 +65,19 @@
 ## Key Shortcuts
 | Shortcut | Action |
 |---|---|
-| `V` / `H` / `Z` / `W` / `Y` | Select / Hand / Zoom / Rotate / Pan Behind (Anchor) |
+| `V` / `H` / `Z` / `W` / `Y` | Select / Hand / Scrubby Zoom / Rotate / Pan Behind (Anchor) |
 | `Q` / `G` / `Ctrl+T` | Shape Tool / Pen (Mask) Tool / Type Tool |
-| `P` / `S` / `R` / `T` / `A` / `M` / `U` | Reveal Position / Scale / Rotation / Opacity / Anchor / Masks / Animated (`Shift` adds) |
+| `P` / `S` / `R` / `T` / `A` / `M` / `E` / `F` / `U` | Reveal Position / Scale / Rotation / Opacity / Anchor / Masks / Effects / Mask Feather / Animated (`Shift` adds) |
+| `Alt+P` / `Alt+S` / `Alt+R` / `Alt+T` / `Alt+A` | Insert or toggle keyframe at CTI (and reveal property) |
 | `F9` | Easy Ease selected keyframes (or active layer keyframes) |
-| `Delete` / `Backspace` | Universal Delete (selected keyframes → mask → effect → layer → folder) |
+| `Delete` / `Backspace` / `X` | Universal Delete (selected keyframes → mask → effect → active layer → folder) |
+| `Up` / `Down` · `Ctrl+[` / `Ctrl+]` | Select Prev/Next Layer · Move Layer Down/Up (`Ctrl+Shift+[/]` Bottom/Top) |
+| `I` / `O` · `J` / `K` | Jump to Layer In/Out · Jump Prev/Next Keyframe |
+| `Page Up` / `Page Down` · `Left` / `Right` | Step -1 / +1 Frame (`Shift` steps ±10 frames) |
+| `Ctrl+Home` / `Ctrl+Alt+Home` | Center Layer in Comp / Center Anchor Point |
+| `~` · `=` / `-` · `,` / `.` / `/` | Toggle Tall Timeline · Zoom Timeline In/Out · Zoom Viewer Out/In/Fit |
 | `Numpad 0` / `Space` | RAM Preview Cache & Playback / Live Playback |
 | `Ctrl+N` / `Ctrl+K` / `Ctrl+M` | New Comp / Comp Settings / Add to Render Queue |
 | `Ctrl+Y` / `Ctrl+Alt+Y` | New Solid / New Adjustment Layer |
 | `Ctrl+Shift+C` / `Ctrl+Shift+D` | Pre-Compose / Split Layer at CTI |
-| `[` / `]` · `Alt+[` / `Alt+]` | Move Layer In/Out · Trim Layer In/Out |
-| `B` / `N` · `J` / `K` | Set Work Area Start/End · Jump Prev/Next Keyframe |
+| `[` / `]` · `Alt+[` / `Alt+]` · `B` / `N` | Move Layer In/Out · Trim Layer In/Out · Work Area Start/End |

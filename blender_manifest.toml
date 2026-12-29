@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "motion_layers"
-version = "2026.12.26"
+version = "2026.12.28"
 name = "MotionLayers"
 tagline = "Layer-based 2D/3D motion graphics studio inside Blender"
 maintainer = "MotionLayers Contributors"

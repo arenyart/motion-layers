@@ -5028,15 +5028,20 @@ def _dispatch_button(context, scene, w: dict, state: StudioUIState, ctrl_held: b
             prop_name=w["prop_name"],
         )
     elif act == "TOGGLE_TEXT_ANIM":
-        layer = ml.layers[w["layer_index"]]
+        idx_ta = w["layer_index"]
+        layer = ml.layers[idx_ta]
         layer.text_animator.enabled = not layer.text_animator.enabled
         if layer.text_animator.enabled and layer.text_animator.preset == "NONE":
             layer.text_animator.preset = "RISE_UP"
         from . import text_animators
         text_animators.rebuild_text_animator(scene, layer)
+        if layer.text_animator.enabled:
+            text_animators.seed_text_animator_keyframes(scene, idx_ta)
+            layer.expanded = True
+            layer.show_animated_only = False
         text_animators.evaluate_text_animator(scene, layer, scene.frame_current)
         if layer.text_animator.enabled:
-            state.set_status(f"Text Animator ON ({layer.text_animator.preset}) — adjust in Char tab")
+            state.set_status(f"Text Animator ON ({layer.text_animator.preset}) — Range Start keyframes exposed in Timeline")
         else:
             state.set_status("Text Animator OFF")
     elif act == "CYCLE_TEXT_ANIM":

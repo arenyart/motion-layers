@@ -520,8 +520,9 @@ class ML_OT_studio_modal(Operator):
             if event.value == "PRESS" and in_viewport and not _UI_STATE.search_focused and not _UI_STATE.num_edit and not _UI_STATE.text_edit:
                 if _handle_ae_keyboard(context, scene, event):
                     mutating_key = (
-                        etype in ("DEL", "BACK_SPACE", "F9")
-                        or (event.ctrl and etype in ("N", "Y", "D", "C", "T"))
+                        etype in ("DEL", "BACK_SPACE", "X", "F9")
+                        or (event.alt and etype in ("P", "S", "R", "T", "A", "LEFT_BRACKET", "RIGHT_BRACKET"))
+                        or (event.ctrl and etype in ("N", "Y", "D", "C", "T", "LEFT_BRACKET", "RIGHT_BRACKET", "HOME"))
                     )
                     return _finish_handled("Motion Studio Shortcut" if mutating_key else "")
         except Exception as exc:
@@ -612,6 +613,28 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             ml.active_tool = "TEXT"
             _UI_STATE.set_status("Type Tool (Ctrl+T) — click in Viewer to edit or create Text")
             return True
+        if etype == "LEFT_BRACKET":
+            # Move active layer DOWN one slot in the stack (exact AE Ctrl+[)
+            idx = ml.active_layer_index
+            if 0 <= idx < len(ml.layers) - 1:
+                layer_manager.move_layer(scene, idx, idx + 1)
+                _UI_STATE.set_status("Moved layer down (Ctrl+[)")
+            return True
+        if etype == "RIGHT_BRACKET":
+            # Move active layer UP one slot in the stack (exact AE Ctrl+])
+            idx = ml.active_layer_index
+            if 0 < idx < len(ml.layers):
+                layer_manager.move_layer(scene, idx, idx - 1)
+                _UI_STATE.set_status("Moved layer up (Ctrl+])")
+            return True
+        if etype == "HOME":
+            # Center active layer in Comp (exact AE Ctrl+Home)
+            lyr = layer_manager.get_active_layer(scene)
+            if lyr is not None:
+                lyr.position = (0.0, 0.0, float(lyr.position[2]))
+                layer_manager.sync_layer_transform_to_object(scene, lyr)
+                _UI_STATE.set_status(f"Centered '{lyr.name}' in Comp (Ctrl+Home)")
+            return True
         if etype == "F12":
             from . import exporter
             _ok, msg = exporter.render_composition(scene, mode="ANIMATION", interactive=True)
@@ -629,11 +652,30 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             _pl, _cs, msg = comp_manager.precompose_active_layer(context, open_new_comp=False)
             _UI_STATE.set_status(msg)
             return True
+        if etype == "LEFT_BRACKET":
+            idx = ml.active_layer_index
+            if 0 <= idx < len(ml.layers) - 1:
+                layer_manager.move_layer(scene, idx, len(ml.layers) - 1)
+                _UI_STATE.set_status("Sent layer to bottom (Ctrl+Shift+[)")
+            return True
+        if etype == "RIGHT_BRACKET":
+            idx = ml.active_layer_index
+            if 0 < idx < len(ml.layers):
+                layer_manager.move_layer(scene, idx, 0)
+                _UI_STATE.set_status("Brought layer to top (Ctrl+Shift+])")
+            return True
 
     if event.ctrl and event.alt and not event.shift:
         if etype == "Y":
             l = layer_manager.create_layer(scene, "ADJUSTMENT")
             _UI_STATE.set_status(f"New Adjustment Layer '{l.name}' (Ctrl+Alt+Y)")
+            return True
+        if etype == "HOME":
+            lyr = layer_manager.get_active_layer(scene)
+            if lyr is not None:
+                lyr.anchor_point = (0.0, 0.0, 0.0)
+                layer_manager.sync_layer_transform_to_object(scene, lyr)
+                _UI_STATE.set_status(f"Centered Anchor Point on '{lyr.name}' (Ctrl+Alt+Home)")
             return True
 
     if event.ctrl and event.alt and event.shift:
@@ -646,18 +688,46 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             _UI_STATE.set_status(f"New Null '{l.name}'")
             return True
 
-    if event.alt and not event.ctrl and not event.shift:
-        if etype == "LEFT_BRACKET":
+    # Alt+P/S/R/T/A or Alt+Shift+P/S/R/T/A: instant keyframe insert/toggle at CTI (exact AE!)
+    if event.alt and not event.ctrl:
+        if etype == "LEFT_BRACKET" and not event.shift:
             bpy.ops.motion_layers.trim_layer(action="TRIM_IN")
             return True
-        if etype == "RIGHT_BRACKET":
+        if etype == "RIGHT_BRACKET" and not event.shift:
             bpy.ops.motion_layers.trim_layer(action="TRIM_OUT")
             return True
+        alt_kf_map = {
+            "P": ("position", "Position", "show_position"),
+            "S": ("scale", "Scale", "show_scale"),
+            "R": ("rotation", "Rotation", "show_rotation"),
+            "T": ("opacity", "Opacity", "show_opacity"),
+            "A": ("anchor_point", "Anchor Point", "show_anchor"),
+        }
+        if etype in alt_kf_map and 0 <= ml.active_layer_index < len(ml.layers):
+            prop_attr, prop_lbl, show_attr = alt_kf_map[etype]
+            cur_f = scene.frame_current
+            if animation.has_keyframe_at_frame(scene, ml.active_layer_index, prop_attr, cur_f):
+                animation.delete_layer_keyframe_at_frame(scene, ml.active_layer_index, prop_attr, cur_f)
+                _UI_STATE.set_status(f"Removed {prop_lbl} keyframe at F{cur_f}")
+            else:
+                animation.insert_layer_keyframe(scene, ml.active_layer_index, prop_attr, cur_f)
+                lyr_k = ml.layers[ml.active_layer_index]
+                lyr_k.expanded = True
+                lyr_k.show_animated_only = False
+                setattr(lyr_k, show_attr, True)
+                _UI_STATE.set_status(f"Keyframed {prop_lbl} at F{cur_f}")
+            return True
 
-    # Shift + P/S/R/T/A/M adds/toggles a property alongside already visible ones (exact AE behavior!)
+    # Shift + P/S/R/T/A/M/E/F adds/toggles a property alongside already visible ones; Shift+Arrows/PageUp/Down step +/-10 frames!
     if event.shift and not event.ctrl and not event.alt:
-        if etype in ("P", "S", "R", "T", "A", "M"):
+        if etype in ("P", "S", "R", "T", "A", "M", "E", "F"):
             bpy.ops.motion_layers.reveal_property(prop_key=etype, additive=True)
+            return True
+        if etype in ("LEFT_ARROW", "PAGE_UP"):
+            scene.frame_set(max(scene.frame_start, scene.frame_current - 10))
+            return True
+        if etype in ("RIGHT_ARROW", "PAGE_DOWN"):
+            scene.frame_set(min(scene.frame_end, scene.frame_current + 10))
             return True
 
     if not (event.ctrl or event.alt or event.shift):
@@ -671,7 +741,7 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             return True
         if etype == "Z":
             ml.active_tool = "ZOOM"
-            _UI_STATE.set_status("Zoom Tool (Z) — click to zoom in, Alt+Click out")
+            _UI_STATE.set_status("Zoom Tool (Z) — drag right/left for Scrubby Zoom · click in, Alt+Click out")
             return True
         if etype == "W":
             ml.active_tool = "ROTATE"
@@ -689,8 +759,47 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             ml.active_tool = "MASK"
             _UI_STATE.set_status("Pen Tool (G) — click to place path points (Shift+Drag: Ellipse, Ctrl+Drag: Rect)")
             return True
-        if etype in ("P", "S", "R", "T", "A", "M", "U"):
+        if etype in ("P", "S", "R", "T", "A", "M", "E", "F", "U"):
             bpy.ops.motion_layers.reveal_property(prop_key=etype, additive=False)
+            return True
+        if etype == "I":
+            lyr = layer_manager.get_active_layer(scene)
+            if lyr is not None:
+                scene.frame_set(max(scene.frame_start, min(scene.frame_end, int(lyr.in_frame))))
+                _UI_STATE.set_status(f"Jumped to '{lyr.name}' In-Point (F{scene.frame_current})")
+            return True
+        if etype == "O":
+            lyr = layer_manager.get_active_layer(scene)
+            if lyr is not None:
+                scene.frame_set(max(scene.frame_start, min(scene.frame_end, int(lyr.out_frame))))
+                _UI_STATE.set_status(f"Jumped to '{lyr.name}' Out-Point (F{scene.frame_current})")
+            return True
+        if etype == "ACCENT_GRAVE":
+            # AE '~' toggle maximize Timeline panel height
+            cur_r = float(getattr(ml, "timeline_height_ratio", 0.33))
+            ml.timeline_height_ratio = 0.58 if cur_r < 0.48 else 0.33
+            _UI_STATE.set_status("Timeline Expanded (~)" if ml.timeline_height_ratio > 0.48 else "Timeline Restored (~)")
+            return True
+        if etype == "EQUAL":
+            ml.timeline_zoom = min(10.0, float(ml.timeline_zoom) * 1.25)
+            return True
+        if etype == "MINUS":
+            ml.timeline_zoom = max(0.2, float(ml.timeline_zoom) / 1.25)
+            return True
+        if etype in ("COMMA", "PERIOD", "SLASH"):
+            rv3d = getattr(context, "region_data", None)
+            reg = getattr(context, "region", None)
+            if rv3d is not None and hasattr(rv3d, "view_camera_zoom"):
+                if etype == "SLASH":
+                    gpu_viewer.request_fit_viewer(steps=6)
+                    _UI_STATE.set_status("Viewer Zoom: Fit (/)")
+                else:
+                    s = ae_studio_ui.get_ui_scale()
+                    cx_r = (reg.width / s) * 0.5 if reg is not None else 800.0
+                    cy_r = (reg.height / s) * 0.5 if reg is not None else 450.0
+                    mul = 1.25 if etype == "PERIOD" else (1.0 / 1.25)
+                    pct = gpu_viewer.zoom_camera_at_point(rv3d, reg, cx_r, cy_r, mul)
+                    _UI_STATE.set_status(f"Viewer Zoom: {pct}%")
             return True
         if etype == "F9":
             if gpu_timeline.get_selected_keyframes():
@@ -747,11 +856,23 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
                 gpu_timeline.clear_timeline_selection()
                 _UI_STATE.set_status("Cleared selection")
                 return True
-        if etype == "LEFT_ARROW":
+        if etype in ("LEFT_ARROW", "PAGE_UP"):
             scene.frame_set(max(scene.frame_start, scene.frame_current - 1))
             return True
-        if etype == "RIGHT_ARROW":
+        if etype in ("RIGHT_ARROW", "PAGE_DOWN"):
             scene.frame_set(min(scene.frame_end, scene.frame_current + 1))
+            return True
+        if etype == "UP_ARROW":
+            if len(ml.layers) > 0 and ml.active_layer_index > 0:
+                ml.active_layer_index -= 1
+                gpu_timeline.clear_timeline_selection()
+                _UI_STATE.set_status(f"Selected '{ml.layers[ml.active_layer_index].name}'")
+            return True
+        if etype == "DOWN_ARROW":
+            if len(ml.layers) > 0 and ml.active_layer_index < len(ml.layers) - 1:
+                ml.active_layer_index += 1
+                gpu_timeline.clear_timeline_selection()
+                _UI_STATE.set_status(f"Selected '{ml.layers[ml.active_layer_index].name}'")
             return True
         if etype == "HOME":
             scene.frame_set(scene.frame_start)
@@ -759,7 +880,7 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
         if etype == "END":
             scene.frame_set(scene.frame_end)
             return True
-        if etype in ("DEL", "BACK_SPACE"):
+        if etype in ("DEL", "BACK_SPACE", "X"):
             # Universal Delete: 1) Selected Keyframe(s), 2) Selected Mask, 3) Selected Effect, 4) Active Layer, 5) Selected Project Folder
             if gpu_timeline.get_selected_keyframes():
                 n_del = gpu_timeline.delete_selected_keyframes(scene)

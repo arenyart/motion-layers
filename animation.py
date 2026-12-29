@@ -559,6 +559,12 @@ def apply_animation_preset(scene: bpy.types.Scene, layer_index: int, preset_id: 
             layer.text_animator.start_frame = f0
             layer.text_animator.duration_frames = max(12, duration)
             layer.text_animator.ease_type = "BACK_OVERSHOOT"
+            from . import text_animators
+            text_animators.rebuild_text_animator(scene, layer)
+            text_animators.seed_text_animator_keyframes(scene, layer_index)
+            text_animators.evaluate_text_animator(scene, layer, scene.frame_current)
+            layer.expanded = True
+            layer.show_animated_only = False
         else:
             return apply_animation_preset(scene, layer_index, "SLIDE_UP", duration)
 
@@ -569,6 +575,12 @@ def apply_animation_preset(scene: bpy.types.Scene, layer_index: int, preset_id: 
             layer.text_animator.start_frame = f0
             layer.text_animator.duration_frames = max(12, duration)
             layer.text_animator.stagger = 0.90
+            from . import text_animators
+            text_animators.rebuild_text_animator(scene, layer)
+            text_animators.seed_text_animator_keyframes(scene, layer_index)
+            text_animators.evaluate_text_animator(scene, layer, scene.frame_current)
+            layer.expanded = True
+            layer.show_animated_only = False
         else:
             return apply_animation_preset(scene, layer_index, "FADE_IN", duration)
 

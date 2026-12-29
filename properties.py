@@ -433,9 +433,15 @@ def _on_text_animator_update(self, context):
     for layer in ml.layers:
         if layer.text_animator == self:
             from . import effects_engine, text_animators
-            text_animators.rebuild_text_animator(scene, layer)
+            need_rebuild = (
+                (not self.enabled)
+                or (self.preset == "NONE")
+                or (len(text_animators.get_char_objects(layer)) == 0)
+            )
+            if need_rebuild:
+                text_animators.rebuild_text_animator(scene, layer)
+                effects_engine.rebuild_layer_material(scene, layer)
             text_animators.evaluate_text_animator(scene, layer, scene.frame_current)
-            effects_engine.rebuild_layer_material(scene, layer)
             return
 
 

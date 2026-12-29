@@ -74,7 +74,7 @@ class MotionLayersPreferences(AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="MotionLayers v2026.12.26 — 2D/3D Motion Graphics Studio", icon="SEQUENCE")
+        layout.label(text="MotionLayers v2026.12.28 — 2D/3D Motion Graphics Studio", icon="SEQUENCE")
         layout.prop(self, "default_template_folder")
         layout.label(text="Click 'Motion Studio' in the top-right corner of Blender's Top Bar to launch.", icon="INFO")
 

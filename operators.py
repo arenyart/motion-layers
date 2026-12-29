@@ -296,6 +296,8 @@ class ML_OT_reveal_property(Operator):
             ("T", "Opacity (T)", ""),
             ("A", "Anchor Point (A)", ""),
             ("M", "Masks (M)", ""),
+            ("F", "Mask Feather (F)", ""),
+            ("E", "Effects (E)", ""),
             ("U", "Animated Properties (U)", ""),
         ],
         default="P",
@@ -320,7 +322,13 @@ class ML_OT_reveal_property(Operator):
             "R": "show_rotation",
             "T": "show_opacity",
             "M": "show_masks",
+            "F": "show_masks",
+            "E": "show_effects",
         }
+
+        if self.prop_key == "F" and getattr(layer, "masks", None):
+            for m in layer.masks:
+                m.expanded = True
 
         if self.prop_key == "ALL":
             layer.expanded = True
