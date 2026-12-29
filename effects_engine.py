@@ -170,9 +170,22 @@ def _sample_image_with_offset(nodes, links, img, uv_socket, dx: float, dy: float
     return tex.outputs["Color"], tex.outputs["Alpha"]
 
 
-def _build_base_color_alpha(nodes, links, layer, uv_socket, is_stroke: bool = False):
+def _build_base_color_alpha(nodes, links, layer, uv_socket, is_stroke: bool = False, color_override_rgba=None):
     """Build base RGB and Alpha sockets for any layer type."""
     ltype = layer.layer_type
+
+    if color_override_rgba is not None:
+        rgb = nodes.new("ShaderNodeRGB")
+        rgb.name = "ML_BaseColor"
+        rgb.outputs[0].default_value = (
+            float(color_override_rgba[0]),
+            float(color_override_rgba[1]),
+            float(color_override_rgba[2]),
+            1.0,
+        )
+        alpha_val = nodes.new("ShaderNodeValue")
+        alpha_val.outputs[0].default_value = float(color_override_rgba[3]) if len(color_override_rgba) > 3 else 1.0
+        return rgb.outputs[0], alpha_val.outputs[0]
 
     if ltype in ("IMAGE", "VIDEO") and layer.image_ref is not None:
         return _sample_image_with_offset(
@@ -188,7 +201,7 @@ def _build_base_color_alpha(nodes, links, layer, uv_socket, is_stroke: bool = Fa
         col = tuple(layer.text_color)
     elif ltype == "SHAPE":
         col = tuple(layer.stroke_color if is_stroke else layer.fill_color)
-    elif ltype == "SOLID":
+    elif ltype in ("SOLID", "SVG"):
         col = tuple(layer.solid_color)
     else:
         col = (0.8, 0.8, 0.8, 1.0)
@@ -845,6 +858,26 @@ def rebuild_layer_material(scene: bpy.types.Scene, layer) -> None:
     if layer.object_ref is None:
         return
 
+    # SVG Vector Layer: rebuild per-shape materials preserving original SVG colors (or Color Override)
+    if layer.layer_type == "SVG":
+        from . import svg_importer
+        use_ov = bool(getattr(layer, "svg_use_color_override", False))
+        ov_col = tuple(layer.solid_color) if use_ov else None
+        for cobj in svg_importer.get_svg_child_objects(layer):
+            order = int(cobj.get("ml_svg_order", 0))
+            raw_col = cobj.get("ml_svg_color", [1.0, 1.0, 1.0, 1.0])
+            col_rgba = ov_col if use_ov else tuple(float(v) for v in raw_col)
+            _build_single_layer_material(
+                scene, layer, f"ML_SVGMat_{layer.uid}_{order:03d}", cobj,
+                is_stroke=bool(cobj.get("ml_svg_is_stroke", False)),
+                color_override_rgba=col_rgba,
+            )
+        fx_extras.sync_layer_extras(scene, layer)
+        fx_extras.remember_signature(layer)
+        _sync_vector_track_mattes(scene)
+        sync_adjustment_compositor(scene)
+        return
+
     # Primary Fill / Body Material
     _build_single_layer_material(scene, layer, f"ML_Mat_{layer.uid}", layer.object_ref, is_stroke=False)
 
@@ -875,6 +908,7 @@ def _build_single_layer_material(
     alpha_mul: float = 1.0,
     assign: bool = True,
     ghost_pass: bool = False,
+    color_override_rgba=None,
 ) -> None:
     mat = _get_or_create_material(mat_name)
     tree = mat.node_tree
@@ -887,7 +921,7 @@ def _build_single_layer_material(
     use_uv = target_obj.type == "MESH"
     # If used as a vector track matte (text/shape silhouette), Window coordinates align perfectly to camera
     matte = _resolve_matte_layer(scene, layer)
-    if matte is not None and matte.layer_type in ("TEXT", "SHAPE") and layer.track_matte_type in ("ALPHA", "LUMA"):
+    if matte is not None and matte.layer_type in ("TEXT", "SHAPE", "SVG") and layer.track_matte_type in ("ALPHA", "LUMA"):
         base_uv = tex_coord.outputs["Window"]
     else:
         base_uv = tex_coord.outputs["UV"] if use_uv else tex_coord.outputs["Generated"]
@@ -900,7 +934,9 @@ def _build_single_layer_material(
     active_effects = [e for e in layer.effects if e.enabled] if layer.effects_enabled else []
 
     uv_out = _apply_uv_effects(nodes, links, base_uv, time_node.outputs[0], active_effects)
-    col_out, alpha_out = _build_base_color_alpha(nodes, links, layer, uv_out, is_stroke=is_stroke)
+    col_out, alpha_out = _build_base_color_alpha(
+        nodes, links, layer, uv_out, is_stroke=is_stroke, color_override_rgba=color_override_rgba,
+    )
     col_out, alpha_out, emission_boost = _apply_shader_effects(
         scene, nodes, links, layer, uv_out, screen_uv, col_out, alpha_out, time_node.outputs[0], active_effects,
         is_stroke=is_stroke,
@@ -925,7 +961,11 @@ def update_layer_material_frame(scene: bpy.types.Scene, layer, frame: float, is_
         from . import masks_engine
         if getattr(layer, "masks", None):
             masks_engine.sync_layer_masks_live(scene, layer, frame=frame)
-    for suffix in (f"ML_Mat_{layer.uid}", f"ML_MatStroke_{layer.uid}"):
+    mat_names = [f"ML_Mat_{layer.uid}", f"ML_MatStroke_{layer.uid}"]
+    if layer.layer_type == "SVG":
+        svg_prefix = f"ML_SVGMat_{layer.uid}_"
+        mat_names.extend(m.name for m in bpy.data.materials if m.name.startswith(svg_prefix))
+    for suffix in mat_names:
         mat = bpy.data.materials.get(suffix)
         if mat is None or mat.node_tree is None:
             continue

@@ -2368,6 +2368,37 @@ def _draw_left_properties_tab(scene, x, y, w, cy, min_y, clip_top, state: Studio
                 action_id="SWITCH_COMP", scene_name=cname,
             )
 
+    elif layer.layer_type == "SVG":
+        cy -= 22
+        if min_y <= cy <= clip_top - 10:
+            draw_text(x + pad, cy + 4, "VECTOR LOGO (SVG)", size=10, color=AE_TEXT)
+        for lbl, attr, step, mx in (
+            ("3D Extrude", "svg_extrude", 0.005, 2.0),
+            ("3D Bevel", "svg_bevel", 0.002, 0.2),
+        ):
+            cy -= 24
+            if min_y <= cy <= clip_top - 10:
+                draw_text(x + pad + 4, cy + 6, lbl, size=10, color=AE_TEXT_DIM)
+                _draw_scrub_field(
+                    state, x + w - pad - 80, cy + 1, 80, 18,
+                    getattr(layer, attr, 0.0), "{:.3f}", step=step, min_val=0.0, max_val=mx,
+                    target_kind="LAYER", prop_name=attr, layer_index=idx,
+                )
+        cy -= 26
+        if min_y <= cy <= clip_top - 10:
+            use_ov = bool(getattr(layer, "svg_use_color_override", False))
+            _draw_button(
+                state, x + pad, cy + 1, iw - 54, 19,
+                f"Color Override: {'ON' if use_ov else 'OFF'}",
+                active=use_ov, accent=AE_BLUE, size=8,
+                action_id="TOGGLE_SVG_COLOR_OVERRIDE", layer_index=idx,
+            )
+            sw = (x + w - pad - 48, cy + 1, 48, 19)
+            c = layer.solid_color
+            draw_rect(*sw, (c[0], c[1], c[2], 1.0))
+            draw_rect_outline(*sw, AE_TEXT_DIM)
+            state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=-1, prop_name="solid_color")
+
     layer_masks = getattr(layer, "masks", ())
     # Universal Animated Masks section (works on Regular AND Adjustment Layers!)
     cy -= 28
@@ -3751,6 +3782,7 @@ def open_top_menu(context, menu_id: str, mx: float, my: float, state: StudioUISt
             ("Render Current Frame (F12)", False, lambda: state.set_status(exporter.render_composition(scene, mode="FRAME", interactive=True)[1])),
             ("Render Animation (Ctrl+F12)", False, lambda: state.set_status(exporter.render_composition(scene, mode="ANIMATION", interactive=True)[1])),
             ("Import After Effects (.aep / .aepx)...", False, lambda: bpy.ops.motion_layers.import_aep("INVOKE_DEFAULT")),
+            ("Import SVG Vector Logo (.svg)...", False, lambda: bpy.ops.motion_layers.import_svg("INVOKE_DEFAULT")),
             ("Export After Effects (.aep / .aepx / .jsx)...", False, lambda: bpy.ops.motion_layers.export_aep("INVOKE_DEFAULT")),
             ("Import Image Layer...", False, _add("IMAGE")),
             ("Import Video Layer...", False, _add("VIDEO")),
@@ -3789,6 +3821,7 @@ def open_top_menu(context, menu_id: str, mx: float, my: float, state: StudioUISt
             ("New Solid (Ctrl+Y)", False, _add("SOLID")),
             ("New Image Layer...", False, _add("IMAGE")),
             ("New Video Layer...", False, _add("VIDEO")),
+            ("Import SVG Vector Logo (.svg)...", False, lambda: bpy.ops.motion_layers.import_svg("INVOKE_DEFAULT")),
             ("New Null Object", False, _add("NULL")),
             ("New Adjustment Layer (Ctrl+Alt+Y)", False, _add("ADJUSTMENT")),
             ("New Reflective Floor", False, _add("REFLECTIVE_FLOOR")),
@@ -5051,6 +5084,11 @@ def _dispatch_button(context, scene, w: dict, state: StudioUIState, ctrl_held: b
         layer.text_animator.preset = ids[(cur + 1) % len(ids)]
         from . import text_animators
         text_animators.evaluate_text_animator(scene, layer, scene.frame_current)
+    elif act == "TOGGLE_SVG_COLOR_OVERRIDE":
+        layer = ml.layers[w["layer_index"]]
+        layer.svg_use_color_override = not bool(getattr(layer, "svg_use_color_override", False))
+        effects_engine.rebuild_layer_material(scene, layer)
+        state.set_status(f"SVG Color Override: {'ON' if layer.svg_use_color_override else 'OFF'}")
     elif act == "RAM_PREVIEW":
         from . import ram_cache
         _ok, msg = ram_cache.toggle_ram_preview(context)

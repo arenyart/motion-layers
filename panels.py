@@ -642,7 +642,8 @@ class ML_PT_export_templates(Panel):
                 op.template_path = tpath
 
         ibox = layout.box()
-        ibox.label(text="After Effects (.aep / .aepx / .jsx)", icon="SEQUENCE")
+        ibox.label(text="Import & Interop (SVG / After Effects)", icon="IMPORT")
+        ibox.operator("motion_layers.import_svg", text="Import SVG Vector Logo (.svg)...", icon="CURVE_BEZCURVE")
         ibox.operator("motion_layers.import_aep", text="Import After Effects Project...", icon="IMPORT")
         ibox.operator("motion_layers.export_aep", text="Export After Effects Project...", icon="EXPORT")
 

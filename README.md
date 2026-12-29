@@ -1,6 +1,6 @@
-# MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.28)
+# MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.29)
 
-**MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **54 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, and native `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
+**MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **54 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, native **SVG Vector Logo** import, and `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
 
 ## Screenshots
 
@@ -18,8 +18,8 @@
 
 ## Installation
 
-1. Download `motion_layers-2026.12.28.zip`.
-2. In Blender (**4.2 LTS – 5.x**): **Edit → Preferences → Get Extensions** → click the top-right dropdown arrow (`v`) → **Install from Disk...** → select `motion_layers-2026.12.28.zip`.
+1. Download `motion_layers-2026.12.29.zip`.
+2. In Blender (**4.2 LTS – 5.x**): **Edit → Preferences → Get Extensions** → click the top-right dropdown arrow (`v`) → **Install from Disk...** → select `motion_layers-2026.12.29.zip`.
 3. Enable **MotionLayers Studio**.
 4. Click **Motion Studio** in Blender's top bar to enter the After Effects-style workspace (click **Blender** anytime to return).
 
@@ -55,8 +55,8 @@
 - **Distort & Glitch (4)**: RGB Split (Chromatic), Digital Glitch, Turbulent Displace, Wave Warp.
 - **Film & Finish (3)**: Film Grain, Vignette, CRT Scanlines.
 
-### Layers, Typography, Compositions & After Effects File Support
-- **All 9 Layer Types**: Text (double-click directly in the Viewer for live on-canvas editing, full Blender font picker, Bold/Italic/Small Caps/Align/Tracking/Line Spacing controls + 10 per-character Text Animators), Shape (8 vector primitives with Fill, Stroke & animated Stroke Trim), Solid, Image, Video, Null (with interactive Viewer gizmo), Adjustment Layer, Reflective Floor, and Pre-Comp.
+### Layers, Typography, Vector Logos, Compositions & After Effects File Support
+- **All 10 Layer Types**: Text (double-click directly in the Viewer for live on-canvas editing, full Blender font picker, Bold/Italic/Small Caps/Align/Tracking/Line Spacing controls + 10 per-character Text Animators), Shape (8 vector primitives with Fill, Stroke & animated Stroke Trim), **Vector (SVG)** (native `.svg` logo import as crisp resolution-independent Blender 2D/3D Curves with original colors, compound holes, strokes, optional **Import Shapes as Separate Layers**, **3D Extrude & Bevel**, and **Color Override**), Solid, Image, Video, Null (with interactive Viewer gizmo), Adjustment Layer, Reflective Floor, and Pre-Comp.
 - **One-Click 3D Occlusion (`3D` Switch) & Parenting**: Toggle any 2D layer into 3D space while preserving visual placement so 3D geometry naturally occludes motion graphics, or parent layers directly to any 3D object or Null.
 - **14 Blend Modes & Track Mattes**: Normal, Multiply, Screen, Add, Overlay, Soft Light, Hard Light, Darken, Lighten, Color Dodge, Color Burn, Difference, Exclusion, Color — plus Alpha / Alpha Inverted / Luma / Luma Inverted track mattes.
 - **Multi-Compositions & Nested Pre-Comps**: Create compositions (`Ctrl+N`), switch Comp tabs in the Viewer or Project panel, nest Comps (`+Use`), and Pre-Compose (`Ctrl+Shift+C`) with live Blender Collection Instancing. Double-click any `PRECOMP` layer to step inside it.

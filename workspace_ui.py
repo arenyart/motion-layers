@@ -1257,6 +1257,7 @@ class ML_MT_composition(Menu):
         layout = self.layout
         layout.operator("motion_layers.new_composition", text="New Composition... (Ctrl+N)", icon="ADD")
         layout.operator("motion_layers.import_aep", text="Import After Effects Project (.aep / .aepx)...", icon="IMPORT")
+        layout.operator("motion_layers.import_svg", text="Import SVG Vector Logo (.svg)...", icon="CURVE_BEZCURVE")
         layout.operator("motion_layers.export_aep", text="Export After Effects Project (.aep / .aepx / .jsx)...", icon="EXPORT")
         layout.operator("motion_layers.comp_settings", text="Composition Settings... (Ctrl+K)", icon="PREFERENCES")
         layout.menu("ML_MT_comp_presets", text="Resolution Presets", icon="OUTPUT")
@@ -1322,6 +1323,7 @@ class ML_MT_layer(Menu):
         op.layer_type = "IMAGE"
         op = layout.operator("motion_layers.add_media_layer", text="New Video Layer...", icon="FILE_MOVIE")
         op.layer_type = "VIDEO"
+        layout.operator("motion_layers.import_svg", text="Import SVG Vector Logo (.svg)...", icon="CURVE_BEZCURVE")
 
         layout.separator()
         layout.menu("ML_MT_layer_masks", text="Mask", icon="MOD_MASK")
@@ -1558,6 +1560,7 @@ def draw_topbar_editor_menus(self, context):
 
 def draw_file_import_aep(self, context):
     self.layout.operator("motion_layers.import_aep", text="Adobe After Effects Project (.aep / .aepx)", icon="SEQUENCE")
+    self.layout.operator("motion_layers.import_svg", text="MotionLayers SVG Vector Logo (.svg)", icon="CURVE_BEZCURVE")
 
 
 def draw_file_export_aep(self, context):
@@ -1570,6 +1573,7 @@ def draw_file_menu_studio(self, context):
     layout = self.layout
     layout.separator()
     layout.operator("motion_layers.import_aep", text="Import After Effects Project (.aep / .aepx)...", icon="IMPORT")
+    layout.operator("motion_layers.import_svg", text="Import SVG Vector Logo (.svg)...", icon="CURVE_BEZCURVE")
     layout.operator("motion_layers.export_aep", text="Export After Effects Project (.aep / .aepx / .jsx)...", icon="EXPORT")
     layout.operator("motion_layers.save_template", text="Save as Motion Template", icon="FILE_TICK")
     layout.menu("ML_MT_color_depth", text="Project Color Depth", icon="COLOR")

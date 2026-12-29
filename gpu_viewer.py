@@ -239,7 +239,7 @@ def _collect_layer_objects(layer) -> list:
     try:
         for ch in getattr(obj, "children", ()):
             if not getattr(ch, "hide_viewport", False):
-                if ch.name.startswith("ML_Char_") or ch.name.endswith("_Stroke"):
+                if ch.name.startswith("ML_Char_") or ch.name.startswith("ML_SVG_") or ch.name.endswith("_Stroke"):
                     objs.append(ch)
     except Exception:
         pass
@@ -325,8 +325,11 @@ def _project_layer_bbox_2d(region, rv3d, layer, scene=None):
         for target in _collect_layer_objects(layer):
             bb = getattr(target, "bound_box", None)
             if bb:
-                # Skip zero-sized empty font parents when ML_Char_* children exist
-                if target == obj and layer.layer_type == "TEXT" and layer.text_animator.enabled:
+                # Skip zero-sized empty font/SVG parents when child curves exist
+                if target == obj and (
+                    (layer.layer_type == "TEXT" and layer.text_animator.enabled)
+                    or layer.layer_type == "SVG"
+                ):
                     if len(_collect_layer_objects(layer)) > 1:
                         continue
                 for corner in bb:

@@ -3,7 +3,7 @@
 
 import uuid
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
 from bpy.types import Operator
 
 from . import animation, effects_engine, layer_manager, properties
@@ -734,6 +734,58 @@ class ML_OT_import_aep(Operator):
         from . import aep_importer, ram_cache, workspace_ui
         ram_cache.clear_all_caches()
         ok, msg, _report = aep_importer.import_aep_into_blender(context, self.filepath)
+        try:
+            workspace_ui._UI_STATE.set_status(msg)
+            workspace_ui._tag_redraw_all()
+        except Exception:
+            pass
+        self.report({"INFO"} if ok else {"ERROR"}, msg)
+        return {"FINISHED"} if ok else {"CANCELLED"}
+
+
+class ML_OT_import_svg(Operator):
+    """Import a scalable SVG vector graphic / logo (.svg) as crisp 2D/3D vector curves"""
+    bl_idname = "motion_layers.import_svg"
+    bl_label = "Import SVG Vector Logo (.svg)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.svg", options={"HIDDEN"})
+    separate_layers: BoolProperty(
+        name="Import Shapes as Separate Layers",
+        description="Split each SVG shape into its own independently animatable layer (like AE 'Create Shapes from Vector Layer')",
+        default=False,
+    )
+    fit_percent: FloatProperty(
+        name="Fit to Comp %",
+        description="Initial logo size relative to the composition frame",
+        default=55.0,
+        min=5.0,
+        max=100.0,
+        subtype="PERCENTAGE",
+    )
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "separate_layers")
+        layout.prop(self, "fit_percent")
+
+    def execute(self, context):
+        if not self.filepath:
+            self.report({"WARNING"}, "No SVG file selected")
+            return {"CANCELLED"}
+        from . import ram_cache, svg_importer, workspace_ui
+        ram_cache.clear_all_caches()
+        ok, msg, _layers = svg_importer.import_svg_into_scene(
+            context.scene,
+            self.filepath,
+            separate_layers=bool(self.separate_layers),
+            fit_fraction=max(0.05, min(1.0, float(self.fit_percent) / 100.0)),
+        )
         try:
             workspace_ui._UI_STATE.set_status(msg)
             workspace_ui._tag_redraw_all()
@@ -1767,6 +1819,7 @@ CLASSES = (
     ML_OT_save_template,
     ML_OT_load_template,
     ML_OT_import_aep,
+    ML_OT_import_svg,
     ML_OT_export_aep,
     ML_OT_new_composition,
     ML_OT_precompose_layer,

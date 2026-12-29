@@ -348,6 +348,13 @@ def _create_backing_object(scene: bpy.types.Scene, layer, coll: bpy.types.Collec
         coll.objects.link(obj)
         layer.object_ref = obj
 
+    elif ltype == "SVG":
+        obj = bpy.data.objects.new(f"ML_SVG_Root_{layer.uid}", None)
+        obj.empty_display_type = "PLAIN_AXES"
+        obj.empty_display_size = 0.25
+        coll.objects.link(obj)
+        layer.object_ref = obj
+
     # Parent to 2D rig when in 2D mode
     if not layer.is_3d and layer.object_ref is not None:
         layer.object_ref.parent = rig_2d
@@ -694,6 +701,10 @@ def rebuild_layer_geometry(scene: bpy.types.Scene, layer) -> None:
         s = layer.floor_size
         _update_quad_mesh_dimensions(obj.data, s, s)
 
+    elif ltype == "SVG":
+        from . import svg_importer
+        svg_importer.sync_svg_extrude(layer)
+
 
 # ---------------------------------------------------------------------------
 # 2D / 3D Switch, Parenting & Transforms
@@ -910,6 +921,14 @@ def sync_all_visibility(scene: bpy.types.Scene, frame: int | None = None, sync_c
                     cobj.hide_viewport = True
                     cobj.hide_render = True
 
+        # Sync vector curve children on SVG layers
+        if layer.layer_type == "SVG":
+            from . import svg_importer
+            for cobj in svg_importer.get_svg_child_objects(layer):
+                cobj.hide_viewport = not is_shown
+                cobj.hide_render = not is_shown
+                cobj.hide_select = layer.locked
+
     if sync_compositor:
         from . import effects_engine
         effects_engine.sync_adjustment_compositor_for_frame(scene, cur_frame)
@@ -929,6 +948,9 @@ def delete_layer(scene: bpy.types.Scene, index: int) -> bool:
     fx_extras.clear_layer_extras(layer)
     if layer.layer_type == "TEXT":
         text_animators.clear_char_objects(layer)
+    elif layer.layer_type == "SVG":
+        from . import svg_importer
+        svg_importer.clear_svg_child_objects(layer)
 
     for ref in (layer.stroke_object_ref, layer.object_ref):
         if ref is not None and ref.name in bpy.data.objects:
@@ -1003,8 +1025,26 @@ def duplicate_layer(scene: bpy.types.Scene, index: int):
         "solid_color": tuple(src.solid_color),
         "media_path": src.media_path,
         "image_ref": src.image_ref,
+        "svg_extrude": getattr(src, "svg_extrude", 0.0),
+        "svg_bevel": getattr(src, "svg_bevel", 0.0),
+        "svg_use_color_override": getattr(src, "svg_use_color_override", False),
     }
     dup = create_layer(scene, src.layer_type, name=f"{src.name} Copy", insert_at_top=False, **props)
+
+    if src.layer_type == "SVG" and dup is not None and dup.object_ref is not None:
+        from . import svg_importer
+        coll = get_or_create_collection(scene)
+        for src_ch in svg_importer.get_svg_child_objects(src):
+            order = int(src_ch.get("ml_svg_order", 0))
+            new_data = src_ch.data.copy() if (src_ch.data is not None and hasattr(src_ch.data, "copy")) else src_ch.data
+            new_ch = bpy.data.objects.new(f"ML_SVG_{dup.uid}_{order:03d}", new_data)
+            coll.objects.link(new_ch)
+            new_ch.parent = dup.object_ref
+            new_ch.location = tuple(src_ch.location)
+            new_ch["ml_svg_order"] = order
+            if "ml_svg_color" in src_ch:
+                new_ch["ml_svg_color"] = list(src_ch["ml_svg_color"])
+            new_ch["ml_svg_is_stroke"] = bool(src_ch.get("ml_svg_is_stroke", False))
 
     # Copy effects stack
     guard = begin_sync_guard()

@@ -29,6 +29,7 @@ LAYER_TYPE_ITEMS = [
     ("ADJUSTMENT", "Adjustment", "Applies stacked effects to the full scene & layers below", "SHADERFX", 6),
     ("REFLECTIVE_FLOOR", "Reflective Floor", "Glossy reflective floor mirroring 3D layers standing on it", "MOD_MIRROR", 7),
     ("PRECOMP", "Pre-Comp", "Nested composition layer — double-click to step inside and edit", "OUTLINER_COLLECTION", 8),
+    ("SVG", "Vector (SVG)", "Imported scalable vector graphic / logo with optional 3D extrude", "CURVE_BEZCURVE", 9),
 ]
 
 BLEND_MODE_ITEMS = [
@@ -92,6 +93,7 @@ DEFAULT_LABEL_BY_TYPE = {
     "ADJUSTMENT": "PINK",
     "REFLECTIVE_FLOOR": "MINT",
     "PRECOMP": "YELLOW",
+    "SVG": "MINT",
 }
 
 SHAPE_KIND_ITEMS = [
@@ -838,6 +840,11 @@ class MotionLayerItem(PropertyGroup):
     image_ref: PointerProperty(name="Image Data", type=bpy.types.Image, update=_on_layer_material_update)
     video_loop: BoolProperty(name="Loop Video", default=True, update=_on_layer_material_update)
     video_start_frame: IntProperty(name="Start Frame", default=1, update=_on_layer_material_update)
+
+    # --- SVG Vector Logo Properties ---
+    svg_extrude: FloatProperty(name="3D Extrude", description="Extrude depth for 3D vector logos", default=0.0, min=0.0, max=2.0, update=_on_layer_content_update)
+    svg_bevel: FloatProperty(name="Bevel", description="Bevel depth for 3D vector logos", default=0.0, min=0.0, max=0.2, update=_on_layer_content_update)
+    svg_use_color_override: BoolProperty(name="Override Color", description="Tint the entire vector logo with Solid Color instead of original SVG colors", default=False, update=_on_layer_material_update)
 
     # --- REFLECTIVE FLOOR Properties ---
     floor_size: FloatProperty(name="Floor Size", default=24.0, min=1.0, max=200.0, update=_on_layer_content_update)
