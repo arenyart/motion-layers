@@ -244,7 +244,79 @@ def _is_gp_v3_object(obj=None) -> bool:
     return hasattr(bpy.data, "grease_pencils_v3") or compat.is_blender_5_or_newer()
 
 
-def _get_or_create_gp_material(mat_name: str, rgba=(1.0, 0.35, 0.20, 1.0)):
+_SOFT_BANDS = (
+    (1, "S25", 0.28),
+    (2, "S50", 0.52),
+    (3, "S75", 0.78),
+    (4, "S100", 1.00),
+)
+
+
+def _softness_to_material_slot(softness: float) -> int:
+    """Map softness in [0..1] to material slot 0 (SOLID hard LINE) or 1..4 (feathered TEXTURE LINE)."""
+    s = max(0.0, min(1.0, float(softness)))
+    if s <= 0.01:
+        return 0
+    if s <= 0.35:
+        return 1
+    if s <= 0.62:
+        return 2
+    if s <= 0.85:
+        return 3
+    return 4
+
+
+def _get_or_create_soft_stroke_image(tag: str, softness: float):
+    """Create a tiny 8x64 continuous vertical alpha-gradient image for smooth LINE-mode soft brush edges."""
+    img_name = f"ML_GPSoftTex_{tag}"
+    img = bpy.data.images.get(img_name)
+    if img is not None:
+        return img
+    w, h = 8, 64
+    try:
+        img = bpy.data.images.new(img_name, width=w, height=h, alpha=True)
+    except Exception:
+        return None
+
+    s = max(0.05, min(1.0, float(softness)))
+    hard_core = max(0.0, 1.0 - s)
+    pixels = [0.0] * (w * h * 4)
+    for y in range(h):
+        v = (float(y) + 0.5) / float(h)
+        d = abs(v - 0.5) * 2.0  # 0.0 at stroke center spine, 1.0 at outer edges
+        if d <= hard_core:
+            a = 1.0
+        else:
+            t = max(0.0, min(1.0, (1.0 - d) / max(1e-5, 1.0 - hard_core)))
+            # Smooth Gaussian-like airbrush falloff
+            a = (t * t * (3.0 - 2.0 * t)) ** 1.35
+        row_off = y * w * 4
+        for x in range(w):
+            i = row_off + x * 4
+            pixels[i] = 1.0
+            pixels[i + 1] = 1.0
+            pixels[i + 2] = 1.0
+            pixels[i + 3] = a
+    try:
+        if hasattr(img.pixels, "foreach_set"):
+            img.pixels.foreach_set(pixels)
+        else:
+            img.pixels[:] = pixels
+        if hasattr(img, "use_fake_user"):
+            img.use_fake_user = True
+        if hasattr(img, "update"):
+            img.update()
+        if hasattr(img, "pack"):
+            try:
+                img.pack()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return img
+
+
+def _get_or_create_gp_material(mat_name: str, rgba=(1.0, 0.35, 0.20, 1.0), soft_tag: str = "", softness: float = 0.0):
     mat = bpy.data.materials.get(mat_name)
     if mat is None:
         mat = bpy.data.materials.new(name=mat_name)
@@ -258,10 +330,40 @@ def _get_or_create_gp_material(mat_name: str, rgba=(1.0, 0.35, 0.20, 1.0)):
         try:
             gp_mat.show_stroke = True
             gp_mat.show_fill = False
+            if hasattr(gp_mat, "mode"):
+                gp_mat.mode = "LINE"
+            if soft_tag and softness > 0.01:
+                soft_img = _get_or_create_soft_stroke_image(soft_tag, softness)
+                if hasattr(gp_mat, "stroke_style"):
+                    gp_mat.stroke_style = "TEXTURE"
+                if soft_img is not None and hasattr(gp_mat, "stroke_image"):
+                    gp_mat.stroke_image = soft_img
+                if hasattr(gp_mat, "mix_stroke_factor"):
+                    gp_mat.mix_stroke_factor = 1.0
+                if hasattr(gp_mat, "pixel_size"):
+                    gp_mat.pixel_size = 100.0
+            else:
+                if hasattr(gp_mat, "stroke_style"):
+                    gp_mat.stroke_style = "SOLID"
             gp_mat.color = (float(rgba[0]), float(rgba[1]), float(rgba[2]), float(rgba[3]) if len(rgba) > 3 else 1.0)
         except Exception:
             pass
     return mat
+
+
+def _ensure_gp_materials(gp_data, uid: str, rgba) -> None:
+    """Ensure slot 0 is crisp SOLID LINE and slots 1..4 are continuous feathered TEXTURE LINE brushes."""
+    mats = [_get_or_create_gp_material(f"ML_GPMat_{uid}", rgba)]
+    for _slot, tag, sval in _SOFT_BANDS:
+        mats.append(_get_or_create_gp_material(f"ML_GPMat_{uid}_{tag}", rgba, soft_tag=tag, softness=sval))
+    try:
+        for idx, m in enumerate(mats):
+            if len(gp_data.materials) <= idx:
+                gp_data.materials.append(m)
+            elif gp_data.materials[idx] != m:
+                gp_data.materials[idx] = m
+    except Exception:
+        pass
 
 
 def create_gp_object(scene: bpy.types.Scene, layer, collection) -> bpy.types.Object:
@@ -276,11 +378,7 @@ def create_gp_object(scene: bpy.types.Scene, layer, collection) -> bpy.types.Obj
     collection.objects.link(obj)
 
     col = tuple(getattr(layer, "solid_color", (1.0, 0.35, 0.20, 1.0)))
-    mat = _get_or_create_gp_material(f"ML_GPMat_{layer.uid}", col)
-    try:
-        gp_data.materials.append(mat)
-    except Exception:
-        pass
+    _ensure_gp_materials(gp_data, layer.uid, col)
 
     # Create default layer & frame (v3 does not accept set_active kwarg; frame <= 1 ensures visibility from frame 0/1)
     is_v3 = _is_gp_v3_object(obj)
@@ -323,6 +421,21 @@ def _ensure_gp_v3_attr(drawing, name: str, data_type: str, domain: str):
     return attr
 
 
+def _taper_factor(u: float, taper: float) -> float:
+    """Return smooth radius multiplier in (0..1] along stroke parameter u in [0..1] for taper in [0..1]."""
+    t = max(0.0, min(1.0, float(taper)))
+    if t <= 1e-4:
+        return 1.0
+    edge = 0.45 * t
+    d_end = min(max(0.0, float(u)), max(0.0, 1.0 - float(u)))
+    if d_end >= edge:
+        return 1.0
+    s = d_end / max(1e-5, edge)
+    s_smooth = s * s * (3.0 - 2.0 * s)
+    min_tip = max(0.08, 1.0 - 0.92 * t)
+    return min_tip + (1.0 - min_tip) * s_smooth
+
+
 def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: float, opacity_mul: float, default_col) -> None:
     """Rebuild Grease Pencil v3 drawing strokes from trimmed canonical strokes (Blender 4.3–5.3+)."""
     gp_lyr = gp_data.layers[0] if len(gp_data.layers) > 0 else gp_data.layers.new("Paint Strokes")
@@ -360,9 +473,11 @@ def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
         return
 
     # Ensure required point & curve attributes exist on fresh Blender 5.x GPv3 drawings!
+    # Soft strokes use continuous LINE + alpha-gradient TEXTURE material slots (1..4) for zero-dot feathered edges.
     pos_attr = _ensure_gp_v3_attr(drawing, "position", "FLOAT_VECTOR", "POINT")
     rad_attr = _ensure_gp_v3_attr(drawing, "radius", "FLOAT", "POINT")
     op_attr = _ensure_gp_v3_attr(drawing, "opacity", "FLOAT", "POINT")
+    soft_attr = _ensure_gp_v3_attr(drawing, "softness", "FLOAT", "CURVE")
     vcol_attr = _ensure_gp_v3_attr(drawing, "vertex_color", "FLOAT_COLOR", "POINT")
     mat_attr = _ensure_gp_v3_attr(drawing, "material_index", "INT", "CURVE")
 
@@ -372,15 +487,25 @@ def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
         flat_rad = []
         flat_op = []
         flat_col = []
+        flat_soft = []
+        flat_mat = []
         for st in valid:
             pts = st["points"]
+            n_pts = len(pts)
             base_r = max(0.004, float(st.get("radius", 0.08)) * float(stroke_scale))
             base_op = max(0.0, min(1.0, float(st.get("opacity", 1.0)) * float(opacity_mul)))
+            softness = max(0.0, min(1.0, float(st.get("softness", 0.0))))
+            taper = max(0.0, min(1.0, float(st.get("taper", 0.0))))
             scol = st.get("color", default_col)
             r, g, b = float(scol[0]), float(scol[1]), float(scol[2])
-            for px, py in pts:
+            flat_soft.append(softness)
+            flat_mat.append(_softness_to_material_slot(softness))
+            denom = max(1, n_pts - 1)
+            for p_idx, (px, py) in enumerate(pts):
+                u = float(p_idx) / float(denom)
+                pt_r = max(0.002, base_r * _taper_factor(u, taper))
                 flat_pos.extend((float(px), float(py), 0.0))
-                flat_rad.append(base_r)
+                flat_rad.append(pt_r)
                 flat_op.append(base_op)
                 # 4th component of vertex_color in GPv3 is mix factor (1.0 = full stroke color)
                 flat_col.extend((r, g, b, 1.0))
@@ -400,6 +525,12 @@ def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
             except Exception:
                 for i, ov in enumerate(flat_op):
                     op_attr.data[i].value = ov
+        if soft_attr is not None and hasattr(soft_attr, "data"):
+            try:
+                soft_attr.data.foreach_set("value", flat_soft)
+            except Exception:
+                for i, sv in enumerate(flat_soft):
+                    soft_attr.data[i].value = sv
         if vcol_attr is not None and hasattr(vcol_attr, "data"):
             try:
                 vcol_attr.data.foreach_set("color", flat_col)
@@ -408,9 +539,10 @@ def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
                     vcol_attr.data[i].color = (flat_col[i * 4], flat_col[i * 4 + 1], flat_col[i * 4 + 2], 1.0)
         if mat_attr is not None and hasattr(mat_attr, "data"):
             try:
-                mat_attr.data.foreach_set("value", [0] * len(valid))
+                mat_attr.data.foreach_set("value", flat_mat)
             except Exception:
-                pass
+                for i, mv in enumerate(flat_mat):
+                    mat_attr.data[i].value = mv
     else:
         # Fallback slice API (also used in unit test mocks)
         try:
@@ -418,20 +550,28 @@ def _sync_gp_v3_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
                 if st_idx >= len(drawing.strokes):
                     break
                 gp_st = drawing.strokes[st_idx]
-                if hasattr(gp_st, "material_index"):
-                    gp_st.material_index = 0
                 pts = st["points"]
+                n_pts = len(pts)
+                denom = max(1, n_pts - 1)
                 base_r = max(0.004, float(st.get("radius", 0.08)) * float(stroke_scale))
                 base_op = max(0.0, min(1.0, float(st.get("opacity", 1.0)) * float(opacity_mul)))
+                softness = max(0.0, min(1.0, float(st.get("softness", 0.0))))
+                taper = max(0.0, min(1.0, float(st.get("taper", 0.0))))
+                if hasattr(gp_st, "material_index"):
+                    gp_st.material_index = _softness_to_material_slot(softness)
+                if hasattr(gp_st, "softness"):
+                    gp_st.softness = softness
                 scol = st.get("color", default_col)
                 rgba = (float(scol[0]), float(scol[1]), float(scol[2]), 1.0)
                 for p_idx, (px, py) in enumerate(pts):
                     if p_idx >= len(gp_st.points):
                         break
+                    u = float(p_idx) / float(denom)
+                    pt_r = max(0.002, base_r * _taper_factor(u, taper))
                     pt = gp_st.points[p_idx]
                     pt.position = (float(px), float(py), 0.0)
                     if hasattr(pt, "radius"):
-                        pt.radius = base_r
+                        pt.radius = pt_r
                     if hasattr(pt, "opacity"):
                         pt.opacity = base_op
                     if hasattr(pt, "vertex_color"):
@@ -464,18 +604,28 @@ def _sync_gp_v2_drawing(gp_data, trimmed_strokes: list[dict], stroke_scale: floa
     valid = [st for st in trimmed_strokes if len(st.get("points") or []) >= 2]
     for st in valid:
         pts = st["points"]
+        n_pts = len(pts)
+        denom = max(1, n_pts - 1)
         base_r = max(0.002, float(st.get("radius", 0.08)) * float(stroke_scale))
         base_op = max(0.0, min(1.0, float(st.get("opacity", 1.0)) * float(opacity_mul)))
+        softness = max(0.0, min(1.0, float(st.get("softness", 0.0))))
+        hardness = max(0.05, min(1.0, 1.0 - softness))
+        taper = max(0.0, min(1.0, float(st.get("taper", 0.0))))
         scol = st.get("color", default_col)
         rgba = (float(scol[0]), float(scol[1]), float(scol[2]), float(scol[3]) if len(scol) > 3 else 1.0)
         try:
             gp_st = frame.strokes.new()
             gp_st.line_width = max(1, int(round(base_r * 320.0)))
-            gp_st.points.add(len(pts))
+            if hasattr(gp_st, "material_index"):
+                gp_st.material_index = _softness_to_material_slot(softness)
+            if hasattr(gp_st, "hardness"):
+                gp_st.hardness = hardness
+            gp_st.points.add(n_pts)
             for i, (px, py) in enumerate(pts):
+                u = float(i) / float(denom)
                 pt = gp_st.points[i]
                 pt.co = (float(px), float(py), 0.0)
-                pt.pressure = 1.0
+                pt.pressure = _taper_factor(u, taper)
                 pt.strength = base_op
                 if hasattr(pt, "vertex_color"):
                     pt.vertex_color = rgba
@@ -511,16 +661,11 @@ def sync_gp_layer(scene: bpy.types.Scene, layer, update_mask: bool = True) -> No
     use_ov = bool(getattr(layer, "gp_use_color_override", False))
     default_col = tuple(getattr(layer, "solid_color", (1.0, 0.35, 0.20, 1.0)))
 
-    # Keep material synced to active paint color and ensure it is attached to slot 0
+    # Keep SOLID (slot 0) and feathered LINE TEXTURE (slots 1..4) materials synced to active color
     mat_col = default_col
     if not use_ov and trimmed:
         mat_col = tuple(trimmed[-1].get("color", default_col))
-    mat = _get_or_create_gp_material(f"ML_GPMat_{layer.uid}", mat_col)
-    try:
-        if len(obj.data.materials) == 0:
-            obj.data.materials.append(mat)
-    except Exception:
-        pass
+    _ensure_gp_materials(obj.data, layer.uid, mat_col)
 
     if use_ov:
         trimmed_for_draw = [dict(st, color=list(default_col)) for st in trimmed]
@@ -543,6 +688,62 @@ def sync_gp_layer(scene: bpy.types.Scene, layer, update_mask: bool = True) -> No
 
 
 # ---------------------------------------------------------------------------
+# Brush Presets (After Effects Paint-style quick presets)
+# ---------------------------------------------------------------------------
+
+BRUSH_PRESETS = {
+    "MARKER": {
+        "label": "Marker",
+        "size": 0.10,
+        "opacity": 100.0,
+        "softness": 0.0,
+        "taper": 0.0,
+        "smoothing": 2,
+    },
+    "AIRBRUSH": {
+        "label": "Airbrush",
+        "size": 0.36,
+        "opacity": 45.0,
+        "softness": 85.0,
+        "taper": 15.0,
+        "smoothing": 3,
+    },
+    "CALLIGRAPHY": {
+        "label": "Calligraphy",
+        "size": 0.14,
+        "opacity": 100.0,
+        "softness": 5.0,
+        "taper": 90.0,
+        "smoothing": 3,
+    },
+    "CHALK": {
+        "label": "Chalk",
+        "size": 0.20,
+        "opacity": 75.0,
+        "softness": 45.0,
+        "taper": 35.0,
+        "smoothing": 1,
+    },
+}
+
+
+def apply_brush_preset(scene: bpy.types.Scene, preset_id: str) -> str:
+    """Apply a built-in brush preset to `scene.motion_layers` and return its display label."""
+    key = str(preset_id or "MARKER").upper()
+    spec = BRUSH_PRESETS.get(key)
+    if spec is None or scene is None or not hasattr(scene, "motion_layers"):
+        return ""
+    ml = scene.motion_layers
+    ml.gp_brush_size = float(spec["size"])
+    ml.gp_brush_opacity = float(spec["opacity"])
+    ml.gp_brush_softness = float(spec["softness"])
+    ml.gp_brush_taper = float(spec["taper"])
+    ml.gp_brush_smoothing = int(spec["smoothing"])
+    ml.active_tool = "BRUSH"
+    return str(spec["label"])
+
+
+# ---------------------------------------------------------------------------
 # Interactive Paint & Eraser Mutations
 # ---------------------------------------------------------------------------
 
@@ -554,6 +755,8 @@ def append_stroke(
     color=(1.0, 0.35, 0.20, 1.0),
     opacity: float = 1.0,
     smoothing: int = 2,
+    softness: float = 0.0,
+    taper: float = 0.0,
 ) -> bool:
     """Append a smoothed freehand stroke to a GREASE_PENCIL layer and sync Blender GP + mask."""
     if layer is None or layer.layer_type != "GREASE_PENCIL" or not points_local:
@@ -571,6 +774,8 @@ def append_stroke(
         "radius": round(max(0.005, float(radius)), 4),
         "color": [round(float(c), 4) for c in color[:4]],
         "opacity": round(max(0.0, min(1.0, float(opacity))), 4),
+        "softness": round(max(0.0, min(1.0, float(softness))), 4),
+        "taper": round(max(0.0, min(1.0, float(taper))), 4),
     })
     save_strokes(layer, strokes)
     sync_gp_layer(scene, layer, update_mask=True)
@@ -765,8 +970,10 @@ def rasterize_strokes_to_mask_buffer(
         st_op = max(0.0, min(1.0, float(st.get("opacity", 1.0)) * opacity_mul))
         if st_op <= 1e-4:
             continue
-        outer = r_px + aa_px
-        inner = max(0.0, r_px - aa_px * 0.5)
+        st_soft = max(0.0, min(1.0, float(st.get("softness", 0.0))))
+        st_aa_px = max(aa_px, r_px * st_soft * 0.95)
+        outer = r_px + st_aa_px * 0.65
+        inner = max(0.0, r_px - st_aa_px * 0.85)
         inv_falloff = 1.0 / max(1e-5, outer - inner)
 
         # Convert stroke points to pixel coordinates once

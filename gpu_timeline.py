@@ -72,7 +72,7 @@ ROW_H = 26
 PROP_ROW_H = 22
 TAB_STRIP_H = 22  # Top Timeline Comp Tabs strip ('≡ Timeline | Comp 1')
 BAR_H = 34        # Stacked Big Blue Timecode + quick switches strip
-HEADER_H = 28     # Column headers & AE time ruler
+HEADER_H = 38     # Column headers, Comp Range bar, AE time ruler & Work Area bar
 FOOTER_H = 22     # Bottom 'Toggle Switches / Modes' & Zoom footer
 SPLITTER_H = 5
 LEFT_PANEL_W = 500
@@ -570,16 +570,16 @@ def _draw_timeline_contents(
         frame_w = layout.track_w / max(1.0, layout.vis_span)
         if frame_w >= 4.0:
             draw_rect(px, FOOTER_H, min(frame_w, layout.region_w - px), layout.body_top - FOOTER_H, (0.18, 0.55, 0.94, 0.11))
-        draw_line(px - 1, FOOTER_H, px - 1, layout.header_y + HEADER_H - 12, (0.18, 0.55, 0.94, 0.25))
-        draw_line(px, FOOTER_H, px, layout.header_y + HEADER_H - 10, AE_BLUE_BRIGHT)
-        draw_line(px + 1, FOOTER_H, px + 1, layout.header_y + HEADER_H - 12, (0.18, 0.55, 0.94, 0.35))
-        cti_top = layout.header_y + HEADER_H - 1
+        cti_top = layout.header_y + 26
+        draw_line(px - 1, FOOTER_H, px - 1, cti_top - 11, (0.18, 0.55, 0.94, 0.25))
+        draw_line(px, FOOTER_H, px, cti_top - 9, AE_BLUE_BRIGHT)
+        draw_line(px + 1, FOOTER_H, px + 1, cti_top - 11, (0.18, 0.55, 0.94, 0.35))
         shield = (
-            (px - 6.5, cti_top),
-            (px + 6.5, cti_top),
-            (px + 6.5, cti_top - 7.5),
-            (px, cti_top - 13.5),
-            (px - 6.5, cti_top - 7.5),
+            (px - 6.0, cti_top),
+            (px + 6.0, cti_top),
+            (px + 6.0, cti_top - 6.5),
+            (px, cti_top - 12.0),
+            (px - 6.0, cti_top - 6.5),
         )
         draw_poly(shield, AE_BLUE)
         draw_polyline(shield, (0.76, 0.92, 1.0, 0.95), closed=True)
@@ -1290,9 +1290,19 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
     ml = scene.motion_layers
     show_frames = bool(getattr(ml, "time_display_frames", False))
 
-    # Subtle ruler trough for the Comp Frame Range & Work Area sliders
-    draw_rect(layout.track_x, hy, layout.track_w, 11, (0.082, 0.086, 0.096, 1.0))
-    draw_line(layout.track_x, hy + 11, layout.region_w, hy + 11, (0.20, 0.21, 0.24, 0.95))
+    # Three distinct AE-style horizontal bands inside HEADER_H (38px):
+    #   Top    (hy+27..hy+37, 10px): Comp Frame Range slider (frame_start..frame_end)
+    #   Middle (hy+11..hy+26, 15px): Time Ruler ticks & frame/timecode labels
+    #   Bottom (hy+0 ..hy+10, 10px): Active Preview / Work Area slider + green RAM cache bar
+    top_y = hy + 27.0
+    top_h = 10.0
+    bot_y = hy + 0.5
+    bot_h = 9.5
+
+    draw_rect(layout.track_x, top_y - 0.5, layout.track_w, top_h + 1.0, (0.075, 0.078, 0.088, 1.0))
+    draw_line(layout.track_x, top_y - 0.5, layout.region_w, top_y - 0.5, (0.18, 0.19, 0.22, 0.95))
+    draw_rect(layout.track_x, hy, layout.track_w, 11.0, (0.082, 0.086, 0.096, 1.0))
+    draw_line(layout.track_x, hy + 11.0, layout.region_w, hy + 11.0, (0.20, 0.21, 0.24, 0.95))
 
     # Darken out-of-range ruler regions (< frame_start or > frame_end)
     rx_start = layout.frame_to_x(layout.f_start)
@@ -1307,49 +1317,57 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
         if w_post > 0.5:
             draw_rect(x_post, hy, w_post, HEADER_H, (0.03, 0.032, 0.04, 0.58))
 
-    # Hover detection for wide Comp Frame Range slider handles
-    hov_in_bar = (
+    # --- BAND 1 (TOP): Comp Frame Range Slider (wider 14px grabbable brackets) ---
+    hov_top = (
         ui_state is not None
         and ui_state.floating_menu is None
-        and hy <= ui_state.hover_y <= hy + 12
+        and top_y - 1.0 <= ui_state.hover_y <= hy + HEADER_H
     )
-    hw_cap = 13.0
-    cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_cap, rx_start))
-    cx1 = max(cx0 + hw_cap, min(float(layout.region_w), rx_end))
-    # Outer wider grabbable Comp Frame Range slider bar (AE-style slightly wider slider)
+    hw_comp = 14.0
+    cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_comp, rx_start))
+    cx1 = max(cx0 + hw_comp, min(float(layout.region_w), rx_end))
     if cx1 > cx0:
-        draw_rounded_rect(cx0, hy + 0.5, cx1 - cx0, 10.0, 2.0, (0.19, 0.21, 0.25, 0.92))
-        draw_rounded_rect_outline(cx0, hy + 0.5, cx1 - cx0, 10.0, 2.0, (0.34, 0.38, 0.44, 0.88))
+        draw_rounded_rect(cx0, top_y, cx1 - cx0, top_h, 2.0, (0.21, 0.23, 0.27, 0.95))
+        draw_rounded_rect_outline(cx0, top_y, cx1 - cx0, top_h, 2.0, (0.36, 0.40, 0.46, 0.90))
+    if layout.track_x - 2.0 <= rx_start <= layout.region_w:
+        hov_cl = hov_top and (cx0 - 2.0 <= ui_state.hover_x <= cx0 + hw_comp + 2.0)
+        lcol = (0.48, 0.84, 1.0, 1.0) if hov_cl else (0.30, 0.64, 0.84, 0.96)
+        draw_rounded_rect(cx0, top_y, hw_comp, top_h, 2.0, lcol)
+        draw_line(cx0 + 5.0, top_y + 2.0, cx0 + 5.0, top_y + top_h - 2.0, (0.08, 0.14, 0.20, 0.85))
+        draw_line(cx0 + 8.5, top_y + 2.0, cx0 + 8.5, top_y + top_h - 2.0, (0.08, 0.14, 0.20, 0.85))
+    if layout.track_x <= rx_end <= layout.region_w + 2.0:
+        ex_cap = max(float(layout.track_x), cx1 - hw_comp)
+        hov_cr = hov_top and (ex_cap - 2.0 <= ui_state.hover_x <= ex_cap + hw_comp + 2.0)
+        rcol = (1.0, 0.72, 0.36, 1.0) if hov_cr else (0.92, 0.54, 0.20, 0.96)
+        draw_rounded_rect(ex_cap, top_y, hw_comp, top_h, 2.0, rcol)
+        draw_line(ex_cap + 5.0, top_y + 2.0, ex_cap + 5.0, top_y + top_h - 2.0, (0.22, 0.10, 0.04, 0.88))
+        draw_line(ex_cap + 8.5, top_y + 2.0, ex_cap + 8.5, top_y + top_h - 2.0, (0.22, 0.10, 0.04, 0.88))
 
-    # Inner Active Play / Work Area bar + REAL per-frame After Effects green RAM-preview cache bar!
+    # --- BAND 3 (BOTTOM): Active Preview / Work Area Slider (distinct AE blue brackets + green RAM bar!) ---
     from . import ram_cache
     w_start = scene.frame_preview_start if scene.use_preview_range else scene.frame_start
     w_end = scene.frame_preview_end if scene.use_preview_range else scene.frame_end
-    wx0 = max(float(layout.track_x), layout.frame_to_x(w_start))
-    wx1 = min(float(layout.region_w), layout.frame_to_x(w_end))
+    hw_work = 10.0
+    wx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_work, layout.frame_to_x(w_start)))
+    wx1 = max(wx0 + hw_work, min(float(layout.region_w), layout.frame_to_x(w_end)))
+    hov_bot = (
+        ui_state is not None
+        and ui_state.floating_menu is None
+        and hy <= ui_state.hover_y <= hy + 11.0
+    )
     if wx1 > wx0:
-        draw_rect(wx0, hy + 2.0, wx1 - wx0, 6.0, COL_WORKAREA)
+        hov_wm = hov_bot and (wx0 + hw_work < ui_state.hover_x < wx1 - hw_work)
+        wbar_col = (0.22, 0.36, 0.56, 0.92) if hov_wm else COL_WORKAREA
+        draw_rounded_rect(wx0, bot_y, wx1 - wx0, bot_h - 2.0, 1.5, wbar_col)
         # Uncached dark trough under the green RAM preview strip
-        draw_rect(wx0, hy + 8.0, wx1 - wx0, 2.2, (0.055, 0.068, 0.060, 0.95))
-        if scene.use_preview_range:
-            draw_rect(wx0, hy + 2.0, 6.0, 7.0, AE_BLUE)
-            draw_rect(wx1 - 6.0, hy + 2.0, 6.0, 7.0, AE_BLUE)
-
-    # Wide grabbable Comp Range end-cap bracket handles (13px wide, easy to grab!)
-    if layout.track_x - 2.0 <= rx_start <= layout.region_w:
-        hov_l = hov_in_bar and (cx0 - 2.0 <= ui_state.hover_x <= cx0 + hw_cap + 2.0)
-        lcol = (0.48, 0.82, 0.98, 1.0) if hov_l else (0.30, 0.62, 0.82, 0.95)
-        draw_rounded_rect(cx0, hy + 0.5, hw_cap, 10.0, 2.0, lcol)
-        # Double grip ridges inside bracket
-        draw_line(cx0 + 4.5, hy + 2.5, cx0 + 4.5, hy + 8.5, (0.08, 0.14, 0.20, 0.85))
-        draw_line(cx0 + 8.0, hy + 2.5, cx0 + 8.0, hy + 8.5, (0.08, 0.14, 0.20, 0.85))
-    if layout.track_x <= rx_end <= layout.region_w + 2.0:
-        ex_cap = max(float(layout.track_x), cx1 - hw_cap)
-        hov_r = hov_in_bar and (ex_cap - 2.0 <= ui_state.hover_x <= ex_cap + hw_cap + 2.0)
-        rcol = (1.0, 0.70, 0.34, 1.0) if hov_r else (0.92, 0.54, 0.20, 0.96)
-        draw_rounded_rect(ex_cap, hy + 0.5, hw_cap, 10.0, 2.0, rcol)
-        draw_line(ex_cap + 4.5, hy + 2.5, ex_cap + 4.5, hy + 8.5, (0.22, 0.10, 0.04, 0.88))
-        draw_line(ex_cap + 8.0, hy + 2.5, ex_cap + 8.0, hy + 8.5, (0.22, 0.10, 0.04, 0.88))
+        draw_rect(wx0, hy + 8.2, wx1 - wx0, 2.2, (0.055, 0.068, 0.060, 0.95))
+        # Left & Right AE Blue Work Area brackets (always grabbable!)
+        hov_wl = hov_bot and (wx0 - 2.0 <= ui_state.hover_x <= wx0 + hw_work + 2.0)
+        hov_wr = hov_bot and (wx1 - hw_work - 2.0 <= ui_state.hover_x <= wx1 + 2.0)
+        draw_rounded_rect(wx0, bot_y, hw_work, bot_h - 1.5, 1.5, AE_BLUE_BRIGHT if hov_wl else AE_BLUE)
+        draw_rounded_rect(wx1 - hw_work, bot_y, hw_work, bot_h - 1.5, 1.5, AE_BLUE_BRIGHT if hov_wr else AE_BLUE)
+        draw_line(wx0 + 4.5, bot_y + 1.8, wx0 + 4.5, bot_y + bot_h - 3.2, (0.76, 0.92, 1.0, 0.85))
+        draw_line(wx1 - 5.5, bot_y + 1.8, wx1 - 5.5, bot_y + bot_h - 3.2, (0.76, 0.92, 1.0, 0.85))
 
     # Bright AE green bar on every genuinely cached frame span
     frame_px = max(2.0, layout.track_w / max(1.0, layout.vis_span))
@@ -1357,16 +1375,16 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
         gx0 = max(layout.track_x, layout.frame_to_x(r0))
         gx1 = min(layout.region_w, layout.frame_to_x(r1) + frame_px)
         if gx1 > gx0:
-            draw_rect(gx0, hy + 8.0, gx1 - gx0, 2.2, COL_RAM_GREEN)
+            draw_rect(gx0, hy + 8.2, gx1 - gx0, 2.2, COL_RAM_GREEN)
 
     # Active caching progress tick (bright cyan-green) while progressive RAM Preview is caching
     c_stats = ram_cache.get_cache_stats(scene)
     if c_stats["is_caching"] and c_stats["caching_frame"] >= 0:
         cx_c = layout.frame_to_x(c_stats["caching_frame"])
         if layout.track_x <= cx_c <= layout.region_w:
-            draw_rect(cx_c, hy + 7.0, max(3.0, frame_px), 3.5, (0.35, 0.96, 0.65, 1.0))
+            draw_rect(cx_c, hy + 7.2, max(3.0, frame_px), 3.2, (0.35, 0.96, 0.65, 1.0))
 
-    # Major + Minor Frame/Timecode tick marks (scales cleanly to any duration!)
+    # --- BAND 2 (MIDDLE): Major + Minor Frame/Timecode tick marks ---
     px_per_frame = layout.track_w / max(1.0, layout.vis_span)
     step = None
     for cand in (1, 2, 5, 10, 15, 20, 25, 30, 50, 60, 100, 120, 250, 500, 1000):
@@ -1388,39 +1406,38 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
             in_rng = (layout.f_start <= f <= layout.f_end)
             tick_col = (0.40, 0.40, 0.40, 0.85) if in_rng else (0.24, 0.24, 0.26, 0.55)
             lbl_col = AE_TEXT_DIM if in_rng else (0.36, 0.37, 0.40, 0.65)
-            draw_line(tx, hy + 11, tx, hy + 19, tick_col)
+            draw_line(tx, hy + 11, tx, hy + 18, tick_col)
             draw_line(tx, FOOTER_H, tx, hy, (0.145, 0.145, 0.145, 0.55 if in_rng else 0.28))
             lbl = ae_studio_ui.format_ruler_tick(f, fps, show_frames=show_frames)
-            draw_text(tx + 3, hy + 14, lbl, size=8, color=lbl_col)
+            draw_text(tx + 3, hy + 14.5, lbl, size=8, color=lbl_col)
         if minor_step > 0 and minor_step * px_per_frame >= 6.0:
             for k in range(1, sub_div):
                 mx = layout.frame_to_x(f + k * minor_step)
                 if layout.track_x + 1 <= mx <= layout.region_w - 2:
-                    draw_line(mx, hy + 11, mx, hy + 15, (0.28, 0.28, 0.28, 0.75))
+                    draw_line(mx, hy + 11, mx, hy + 14.5, (0.28, 0.28, 0.28, 0.75))
 
-    # Crisp Comp Start & Comp End boundary hairlines on the ruler
+    # Crisp Comp Start & Comp End boundary hairlines across the ruler
     if layout.track_x <= rx_start <= layout.region_w:
-        draw_line(rx_start, hy, rx_start, hy + HEADER_H, (0.36, 0.72, 0.88, 0.85))
+        draw_line(rx_start, hy, rx_start, hy + HEADER_H, (0.36, 0.72, 0.88, 0.80))
     if layout.track_x <= rx_end <= layout.region_w:
-        end_col = (0.96, 0.56, 0.22, 0.96)
-        draw_line(rx_end, hy, rx_end, hy + HEADER_H, end_col)
+        draw_line(rx_end, hy, rx_end, hy + HEADER_H, (0.96, 0.56, 0.22, 0.92))
 
-    # Hover preview hairline + time pill when cursor is over the ruler
+    # Hover preview hairline + time pill when cursor is over the middle ruler band
     if (
         ui_state is not None
         and ui_state.floating_menu is None
         and layout.track_x <= ui_state.hover_x <= layout.region_w
-        and hy <= ui_state.hover_y < layout.bar_y
+        and hy + 11.0 <= ui_state.hover_y < top_y
     ):
         hx = ui_state.hover_x
         hf = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(hx)))
-        draw_line(hx, FOOTER_H, hx, hy + HEADER_H, (0.55, 0.78, 1.0, 0.45))
+        draw_line(hx, FOOTER_H, hx, top_y, (0.55, 0.78, 1.0, 0.45))
         htxt = ae_studio_ui.format_time_display(scene, hf)
         pw = max(46.0, len(htxt) * 6.2 + 10.0)
         px_pill = min(layout.region_w - pw - 2, hx + 6)
-        draw_rect(px_pill, hy + 10, pw, 15, (0.07, 0.10, 0.16, 0.94))
-        draw_rect_outline(px_pill, hy + 10, pw, 15, AE_BLUE)
-        draw_text(px_pill + 5, hy + 13, htxt, size=8, color=(0.85, 0.94, 1.0, 1.0))
+        draw_rect(px_pill, hy + 11, pw, 14, (0.07, 0.10, 0.16, 0.94))
+        draw_rect_outline(px_pill, hy + 11, pw, 14, AE_BLUE)
+        draw_text(px_pill + 5, hy + 14, htxt, size=8, color=(0.85, 0.94, 1.0, 1.0))
 
 
 def _draw_layer_row(scene: bpy.types.Scene, layout: TimelineLayout, row: dict) -> None:
@@ -2026,6 +2043,19 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 scene.use_preview_range = True
                 f = min(scene.frame_end, max(scene.frame_preview_start + 1, layout.x_to_frame(lrx)))
                 scene.frame_preview_end = f
+                if ui_state is not None:
+                    ui_state.set_status(f"Preview Work Area: F{scene.frame_preview_start}–F{scene.frame_preview_end}")
+            elif active_mode == "WORK_MOVE":
+                scene.use_preview_range = True
+                df = layout.x_to_frame(lrx) - int(drag_state.get("start_frame", 0))
+                o0 = int(drag_state.get("orig_w0", scene.frame_start))
+                o1 = int(drag_state.get("orig_w1", scene.frame_end))
+                span_w = max(1, o1 - o0)
+                n0 = max(scene.frame_start, min(scene.frame_end - span_w, o0 + df))
+                scene.frame_preview_start = n0
+                scene.frame_preview_end = n0 + span_w
+                if ui_state is not None:
+                    ui_state.set_status(f"Preview Work Area: F{scene.frame_preview_start}–F{scene.frame_preview_end}")
             elif active_mode == "BOX_SELECT":
                 drag_state["cur_x"] = lrx
                 drag_state["cur_y"] = lry
@@ -2141,6 +2171,10 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
     if not in_rq and event.type == "MIDDLEMOUSE" and event.value == "PRESS" and rx >= layout.track_x:
         drag_state.update({**_frame_meta, "mode": "PAN", "start_mx": rx, "orig_scroll_x": ml.timeline_scroll_x})
         return True
+
+    # Open deferred Render Queue 'Blender Settings...' dialog cleanly on LEFTMOUSE RELEASE
+    if event.type == "LEFTMOUSE" and event.value == "RELEASE" and _PENDING_RENDER_SETTINGS_COMP is not None:
+        return _handle_render_queue_event(context, event, rx, ry, layout, ui_state)
 
     if event.type == "LEFTMOUSE" and event.value == "PRESS":
         if ui_state is not None and ui_state.num_edit is not None:
@@ -2284,37 +2318,34 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 drag_state.update({**_frame_meta, "mode": "SCRUB"})
             return True
 
-        # 3. Ruler & Draggable Comp Frame Range + Work Area handles (clicking anywhere else in ruler snaps CTI!)
+        # 3. Three Distinct AE Ruler Bands:
+        #    Top    (header_y+26 .. bar_y):   Comp Frame Range slider (COMP_START / COMP_END)
+        #    Middle (header_y+11 .. +26):     Time Ruler ticks & CTI scrub
+        #    Bottom (header_y    .. +11):     Active Preview / Work Area slider (WORK_START / WORK_END / WORK_MOVE)
         if layout.header_y <= ry < layout.bar_y and rx >= layout.track_x:
-            hw_cap = 13.0
+            hw_comp = 14.0
             rx_start = layout.frame_to_x(layout.f_start)
             rx_end = layout.frame_to_x(layout.f_end)
-            cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_cap, rx_start))
-            cx1 = max(cx0 + hw_cap, min(float(layout.region_w), rx_end))
-            ex_cap = max(float(layout.track_x), cx1 - hw_cap)
+            cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_comp, rx_start))
+            cx1 = max(cx0 + hw_comp, min(float(layout.region_w), rx_end))
+            ex_cap = max(float(layout.track_x), cx1 - hw_comp)
 
             w_start = scene.frame_preview_start if scene.use_preview_range else scene.frame_start
             w_end = scene.frame_preview_end if scene.use_preview_range else scene.frame_end
-            wx0 = layout.frame_to_x(w_start)
-            wx1 = layout.frame_to_x(w_end)
+            hw_work = 10.0
+            wx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_work, layout.frame_to_x(w_start)))
+            wx1 = max(wx0 + hw_work, min(float(layout.region_w), layout.frame_to_x(w_end)))
 
-            if ry <= layout.header_y + 12:
-                if getattr(event, "alt", False) and (cx0 - 2.0 <= rx <= cx0 + hw_cap + 2.0):
-                    drag_state.update({**_frame_meta, "mode": "WORK_START"})
-                elif getattr(event, "alt", False) and (ex_cap - 2.0 <= rx <= ex_cap + hw_cap + 2.0):
-                    drag_state.update({**_frame_meta, "mode": "WORK_END"})
-                elif scene.use_preview_range and abs(rx - wx0) <= 7.0 and abs(wx0 - cx0) > hw_cap:
-                    drag_state.update({**_frame_meta, "mode": "WORK_START"})
-                elif scene.use_preview_range and abs(rx - wx1) <= 7.0 and abs(wx1 - cx1) > hw_cap:
-                    drag_state.update({**_frame_meta, "mode": "WORK_END"})
-                elif cx0 - 2.0 <= rx <= cx0 + hw_cap + 2.0:
+            if ry >= layout.header_y + 26:
+                # Top Band: Comp Frame Range slider (left teal cap / right amber cap)
+                if cx0 - 3.0 <= rx <= cx0 + hw_comp + 3.0:
                     drag_state.update({
                         **_frame_meta,
                         "mode": "COMP_START",
                         "orig_vis_start": layout.vis_start,
                         "orig_vis_span": layout.vis_span,
                     })
-                elif ex_cap - 2.0 <= rx <= ex_cap + hw_cap + 2.0:
+                elif ex_cap - 3.0 <= rx <= ex_cap + hw_comp + 3.0:
                     drag_state.update({
                         **_frame_meta,
                         "mode": "COMP_END",
@@ -2325,7 +2356,26 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(rx)))
                     scene.frame_set(f)
                     drag_state.update({**_frame_meta, "mode": "SCRUB"})
+            elif ry <= layout.header_y + 11:
+                # Bottom Band: Active Preview / Work Area slider (blue brackets + draggable middle bar)
+                if wx0 - 4.0 <= rx <= wx0 + hw_work + 2.0:
+                    drag_state.update({**_frame_meta, "mode": "WORK_START"})
+                elif wx1 - hw_work - 2.0 <= rx <= wx1 + 4.0:
+                    drag_state.update({**_frame_meta, "mode": "WORK_END"})
+                elif wx0 + hw_work + 2.0 < rx < wx1 - hw_work - 2.0:
+                    drag_state.update({
+                        **_frame_meta,
+                        "mode": "WORK_MOVE",
+                        "start_frame": layout.x_to_frame(rx),
+                        "orig_w0": int(w_start),
+                        "orig_w1": int(w_end),
+                    })
+                else:
+                    f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(rx)))
+                    scene.frame_set(f)
+                    drag_state.update({**_frame_meta, "mode": "SCRUB"})
             else:
+                # Middle Band: Time Ruler -> snap & scrub CTI
                 f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(rx)))
                 scene.frame_set(f)
                 drag_state.update({**_frame_meta, "mode": "SCRUB"})

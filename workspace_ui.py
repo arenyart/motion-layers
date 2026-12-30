@@ -898,9 +898,25 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             _UI_STATE.set_status(f"Work Area End -> F{scene.frame_current}")
             return True
         if etype == "LEFT_BRACKET":
+            if ml.active_tool == "BRUSH":
+                ml.gp_brush_size = max(0.01, round(float(ml.gp_brush_size) * 0.85, 3))
+                _UI_STATE.set_status(f"Brush Size -> {ml.gp_brush_size:.2f}")
+                return True
+            if ml.active_tool == "ERASER":
+                ml.gp_eraser_size = max(0.02, round(float(ml.gp_eraser_size) * 0.85, 3))
+                _UI_STATE.set_status(f"Eraser Size -> {ml.gp_eraser_size:.2f}")
+                return True
             bpy.ops.motion_layers.trim_layer(action="MOVE_IN")
             return True
         if etype == "RIGHT_BRACKET":
+            if ml.active_tool == "BRUSH":
+                ml.gp_brush_size = min(2.0, round(max(float(ml.gp_brush_size) * 1.18, float(ml.gp_brush_size) + 0.01), 3))
+                _UI_STATE.set_status(f"Brush Size -> {ml.gp_brush_size:.2f}")
+                return True
+            if ml.active_tool == "ERASER":
+                ml.gp_eraser_size = min(3.0, round(max(float(ml.gp_eraser_size) * 1.18, float(ml.gp_eraser_size) + 0.02), 3))
+                _UI_STATE.set_status(f"Eraser Size -> {ml.gp_eraser_size:.2f}")
+                return True
             bpy.ops.motion_layers.trim_layer(action="MOVE_OUT")
             return True
         if etype == "SPACE":

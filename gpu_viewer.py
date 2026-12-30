@@ -619,6 +619,11 @@ def draw_viewer_hud(context, region, rv3d, rects: ae_studio_ui.StudioRects, ui_s
                 ring_col = (float(bc[0]), float(bc[1]), float(bc[2]), 0.92)
             draw_circle_outline(hx, hy, ring_r, ring_col, segments=24)
             draw_circle_outline(hx, hy, ring_r + 1.0, (0.04, 0.05, 0.07, 0.72), segments=24)
+            if not is_er:
+                soft_pct = max(0.0, min(100.0, float(getattr(ml, "gp_brush_softness", 0.0))))
+                if soft_pct > 1.0 and ring_r >= 7.0:
+                    inner_r = max(2.0, ring_r * (1.0 - 0.85 * (soft_pct / 100.0)))
+                    draw_circle_outline(hx, hy, inner_r, (ring_col[0], ring_col[1], ring_col[2], 0.45), segments=20)
 
     gpu.state.blend_set("NONE")
 
@@ -803,7 +808,13 @@ def handle_viewer_event(context, event, rx: float, ry: float, region, rv3d, rect
                 br_c = tuple(getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0)))
                 br_op = float(getattr(ml, "gp_brush_opacity", 100.0)) / 100.0
                 br_sm = int(getattr(ml, "gp_brush_smoothing", 2))
-                gp_paint.append_stroke(scene, layer, pts_l, radius=br_r, color=br_c, opacity=br_op, smoothing=br_sm)
+                br_soft = float(getattr(ml, "gp_brush_softness", 0.0)) / 100.0
+                br_taper = float(getattr(ml, "gp_brush_taper", 0.0)) / 100.0
+                gp_paint.append_stroke(
+                    scene, layer, pts_l,
+                    radius=br_r, color=br_c, opacity=br_op, smoothing=br_sm,
+                    softness=br_soft, taper=br_taper,
+                )
                 if ui_state is not None:
                     cnt = len(gp_paint.load_strokes(layer))
                     ui_state.set_status(f"Painted stroke #{cnt} on '{layer.name}' — animate Write-On or Use as Mask in Properties")

@@ -1449,25 +1449,151 @@ def _draw_top_toolbar(context, scene, rects: StudioRects, state: StudioUIState):
     state.register_widget(new_r, "BUTTON", action_id="OPEN_TOP_MENU", menu_id="LAYER", mx=cx, my=by)
     cx += 64.0
 
-    # Flat AE-style quick-layer pills with subtle layer label dots (hover-highlighted, zero box clutter)
-    quick_layers = (
-        ("TEXT", "Text", (0.90, 0.36, 0.34, 1.0), 46.0),
-        ("SHAPE", "Shape", (0.24, 0.60, 0.96, 1.0), 54.0),
-        ("SOLID", "Solid", (0.20, 0.76, 0.80, 1.0), 50.0),
-        ("GREASE_PENCIL", "Paint", (0.95, 0.52, 0.18, 1.0), 50.0),
-        ("ADJUSTMENT", "Adj", (0.68, 0.48, 0.94, 1.0), 44.0),
-    )
-    for ltype, lbl, dot_col, bw in quick_layers:
-        if cx + bw > tw - 320.0:
-            break
-        r = (cx, by + 1.0, bw, bh - 2.0)
-        hov = _in_rect(state.hover_x, state.hover_y, r) and state.floating_menu is None
-        if hov:
-            draw_rounded_rect(*r, 4.0, (0.18, 0.195, 0.23, 0.96))
-        draw_circle(cx + 9.0, by + bh * 0.5, 2.8, dot_col, segments=10)
-        draw_text(cx + 16.0, by + 7.5, lbl, size=9, color=(1.0, 1.0, 1.0, 1.0) if hov else AE_TEXT_DIM)
-        state.register_widget(r, "BUTTON", action_id="ADD_LAYER", layer_type=ltype)
-        cx += bw + 2.0
+    # Hairline separator before Context-Sensitive Tool Options Bar (AE-style)
+    draw_line(cx + 2.0, ty + 8.0, cx + 2.0, ty + th - 8.0, AE_BORDER_SUB)
+    cx += 10.0
+
+    max_opt_x = tx + tw - 306.0
+    act_layer = layer_manager.get_active_layer(scene)
+    act_idx = int(ml.active_layer_index) if act_layer is not None else -1
+    tool_id = str(getattr(ml, "active_tool", "SELECT"))
+
+    def _opt_scrub(lbl_txt, val_v, fmt_s, step_v, mn_v, mx_v, tk_s, prop_s, fw_v=46.0, li_v=-1, ei_v=-1, vi_v=-1):
+        nonlocal cx
+        lw_v = _measure_text_width(lbl_txt, size=8) + 4.0
+        need = lw_v + fw_v + 6.0
+        if cx + need > max_opt_x:
+            return False
+        draw_text(cx, by + 7.5, lbl_txt, size=8, color=AE_TEXT_DIM)
+        cx += lw_v
+        _draw_scrub_field(
+            state, cx, by + 3.0, fw_v, bh - 6.0,
+            val_v, fmt_s, step=step_v, min_val=mn_v, max_val=mx_v,
+            target_kind=tk_s, prop_name=prop_s, layer_index=li_v, effect_index=ei_v, vec_index=vi_v,
+        )
+        cx += fw_v + 6.0
+        return True
+
+    if tool_id == "BRUSH":
+        # Brush Color swatch
+        if cx + 24.0 <= max_opt_x:
+            sw = (cx, by + 3.0, 22.0, bh - 6.0)
+            bc = getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0))
+            draw_rounded_rect(*sw, 3.0, (bc[0], bc[1], bc[2], 1.0))
+            draw_rounded_rect_outline(*sw, 3.0, AE_TEXT_DIM)
+            state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=act_idx, effect_index=-1, prop_name="gp_brush_color")
+            cx += 28.0
+        # Compact Brush Presets (Marker / Airbrush / Calligraphy / Chalk)
+        for pid, plbl, pw_p in (("MARKER", "Mkr", 28.0), ("AIRBRUSH", "Air", 24.0), ("CALLIGRAPHY", "Cal", 24.0), ("CHALK", "Chk", 28.0)):
+            if cx + pw_p + 2.0 > max_opt_x:
+                break
+            _draw_button(
+                state, cx, by + 3.0, pw_p, bh - 6.0, plbl,
+                active=False, accent=(0.30, 0.36, 0.46, 1.0), size=8,
+                action_id="GP_BRUSH_PRESET", preset_id=pid,
+            )
+            cx += pw_p + 3.0
+        cx += 4.0
+        _opt_scrub("Size", getattr(ml, "gp_brush_size", 0.10), "{:.2f}", 0.005, 0.01, 2.0, "SCENE", "gp_brush_size", fw_v=42.0)
+        _opt_scrub("Soft", getattr(ml, "gp_brush_softness", 0.0), "{:.0f}%", 1.0, 0.0, 100.0, "SCENE", "gp_brush_softness", fw_v=40.0)
+        _opt_scrub("Opac", getattr(ml, "gp_brush_opacity", 100.0), "{:.0f}%", 1.0, 1.0, 100.0, "SCENE", "gp_brush_opacity", fw_v=40.0)
+        _opt_scrub("Taper", getattr(ml, "gp_brush_taper", 0.0), "{:.0f}%", 1.0, 0.0, 100.0, "SCENE", "gp_brush_taper", fw_v=40.0)
+        _opt_scrub("Smth", getattr(ml, "gp_brush_smoothing", 2), "{:.0f}", 0.08, 0.0, 6.0, "SCENE", "gp_brush_smoothing", fw_v=28.0)
+
+    elif tool_id == "ERASER":
+        _opt_scrub("Eraser Size", getattr(ml, "gp_eraser_size", 0.28), "{:.2f}", 0.01, 0.02, 3.0, "SCENE", "gp_eraser_size", fw_v=46.0)
+        if act_layer is not None and act_layer.layer_type == "GREASE_PENCIL":
+            if cx + 74.0 <= max_opt_x:
+                _draw_button(state, cx, by + 3.0, 70.0, bh - 6.0, "Undo Stroke", size=8, action_id="GP_UNDO_STROKE", layer_index=act_idx)
+                cx += 74.0
+            if cx + 50.0 <= max_opt_x:
+                _draw_button(state, cx, by + 3.0, 46.0, bh - 6.0, "Clear", size=8, action_id="GP_CLEAR_STROKES", layer_index=act_idx)
+                cx += 50.0
+
+    elif tool_id == "TEXT":
+        if act_layer is not None and act_layer.layer_type == "TEXT":
+            if cx + 26.0 <= max_opt_x:
+                sw = (cx, by + 3.0, 22.0, bh - 6.0)
+                tc = getattr(act_layer, "text_color", (1.0, 1.0, 1.0, 1.0))
+                draw_rounded_rect(*sw, 3.0, (tc[0], tc[1], tc[2], 1.0))
+                draw_rounded_rect_outline(*sw, 3.0, AE_TEXT_DIM)
+                state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=act_idx, effect_index=-1, prop_name="text_color")
+                cx += 28.0
+            _opt_scrub("Size", getattr(act_layer, "text_size", 1.0), "{:.2f}", 0.02, 0.05, 20.0, "LAYER", "text_size", fw_v=44.0, li_v=act_idx)
+            _opt_scrub("Track", getattr(act_layer, "text_tracking", 1.0), "{:.2f}", 0.01, 0.5, 5.0, "LAYER", "text_tracking", fw_v=42.0, li_v=act_idx)
+            for slbl, sattr, sw_b in (("B", "text_bold", 22.0), ("I", "text_italic", 22.0), ("TT", "text_all_caps", 26.0)):
+                if cx + sw_b + 3.0 > max_opt_x:
+                    break
+                is_on = bool(getattr(act_layer, sattr, False))
+                _draw_button(state, cx, by + 3.0, sw_b, bh - 6.0, slbl, active=is_on, accent=AE_BLUE, size=8, action_id="TOGGLE_TEXT_STYLE", layer_index=act_idx, style_attr=sattr)
+                cx += sw_b + 3.0
+        elif cx + 180.0 <= max_opt_x:
+            draw_text(cx, by + 7.5, "Type Tool: Click in Viewer to create Text", size=8, color=AE_TEXT_DIM)
+
+    elif tool_id == "SHAPE":
+        if act_layer is not None and act_layer.layer_type == "SHAPE":
+            if cx + 48.0 <= max_opt_x:
+                draw_text(cx, by + 7.5, "Fill", size=8, color=AE_TEXT_DIM)
+                cx += 20.0
+                sw1 = (cx, by + 3.0, 22.0, bh - 6.0)
+                fc = getattr(act_layer, "fill_color", (0.24, 0.60, 0.96, 1.0))
+                draw_rounded_rect(*sw1, 3.0, (fc[0], fc[1], fc[2], 1.0))
+                draw_rounded_rect_outline(*sw1, 3.0, AE_TEXT_DIM)
+                state.register_widget(sw1, "BUTTON", action_id="PICK_COLOR", layer_index=act_idx, effect_index=-1, prop_name="fill_color")
+                cx += 28.0
+            if cx + 60.0 <= max_opt_x:
+                draw_text(cx, by + 7.5, "Stroke", size=8, color=AE_TEXT_DIM)
+                cx += 34.0
+                sw2 = (cx, by + 3.0, 22.0, bh - 6.0)
+                sc = getattr(act_layer, "stroke_color", (1.0, 1.0, 1.0, 1.0))
+                draw_rounded_rect(*sw2, 3.0, (sc[0], sc[1], sc[2], 1.0))
+                draw_rounded_rect_outline(*sw2, 3.0, AE_TEXT_DIM)
+                state.register_widget(sw2, "BUTTON", action_id="PICK_COLOR", layer_index=act_idx, effect_index=-1, prop_name="stroke_color")
+                cx += 28.0
+            _opt_scrub("W", getattr(act_layer, "stroke_width", 0.05), "{:.3f}", 0.004, 0.0, 2.0, "LAYER", "stroke_width", fw_v=44.0, li_v=act_idx)
+            if getattr(act_layer, "shape_kind", "") == "ROUNDED_RECT":
+                _opt_scrub("Rad", getattr(act_layer, "shape_corner_radius", 0.25), "{:.2f}", 0.01, 0.0, 1.0, "LAYER", "shape_corner_radius", fw_v=40.0, li_v=act_idx)
+        elif cx + 190.0 <= max_opt_x:
+            draw_text(cx, by + 7.5, "Shape Tool: Drag in Viewer to draw a Shape", size=8, color=AE_TEXT_DIM)
+
+    elif tool_id == "MASK":
+        if act_layer is not None and getattr(act_layer, "masks", None) and len(act_layer.masks) > 0:
+            from . import masks_engine
+            mi = max(0, min(len(act_layer.masks) - 1, int(getattr(act_layer, "active_mask_index", 0))))
+            m = act_layer.masks[mi]
+            mlbl = masks_engine.MASK_MODE_SHORT.get(m.mode, "Add")
+            if cx + 44.0 <= max_opt_x:
+                _draw_button(state, cx, by + 3.0, 40.0, bh - 6.0, mlbl, size=8, action_id="CYCLE_MASK_MODE", layer_index=act_idx, mask_index=mi)
+                cx += 44.0
+            _opt_scrub("Feather", getattr(m, "feather", 0.0), "{:.3f}", 0.003, 0.0, 0.5, "MASK", "feather", fw_v=44.0, li_v=act_idx, ei_v=mi)
+            _opt_scrub("Opac", getattr(m, "opacity", 100.0), "{:.0f}%", 1.0, 0.0, 100.0, "MASK", "opacity", fw_v=40.0, li_v=act_idx, ei_v=mi)
+            if cx + 34.0 <= max_opt_x:
+                _draw_button(state, cx, by + 3.0, 30.0, bh - 6.0, "Inv", active=m.inverted, accent=AE_BLUE, size=8, action_id="TOGGLE_MASK_INVERT", layer_index=act_idx, mask_index=mi)
+                cx += 34.0
+        elif cx + 240.0 <= max_opt_x:
+            draw_text(cx, by + 7.5, "Pen Tool: Click to draw Mask (Shift=Ellipse, Ctrl=Rect)", size=8, color=AE_TEXT_DIM)
+
+    elif tool_id == "ZOOM":
+        if cx + 40.0 <= max_opt_x:
+            _draw_button(state, cx, by + 3.0, 36.0, bh - 6.0, "Fit", size=8, action_id="FIT_VIEWER")
+            cx += 40.0
+        if cx + 160.0 <= max_opt_x:
+            draw_text(cx + 4.0, by + 7.5, "Drag Left/Right in Viewer to Scrub Zoom", size=8, color=AE_TEXT_DIM)
+
+    else:
+        # SELECT / PAN / ROTATE / ANCHOR / CAMERA: show active layer quick controls
+        if act_layer is not None:
+            lcol = LABEL_COLOR_RGBA.get(act_layer.label_color, AE_BLUE)
+            lname = act_layer.name[:16] + (".." if len(act_layer.name) > 16 else "")
+            nw = _measure_text_width(lname, size=8) + 18.0
+            if cx + nw <= max_opt_x:
+                draw_circle(cx + 5.0, by + bh * 0.5, 2.8, lcol, segments=10)
+                draw_text(cx + 12.0, by + 7.5, lname, size=8, color=AE_TEXT)
+                cx += nw + 4.0
+            _opt_scrub("Opac", getattr(act_layer, "opacity", 100.0), "{:.0f}%", 1.0, 0.0, 100.0, "LAYER", "opacity", fw_v=40.0, li_v=act_idx)
+            _opt_scrub("Rot", getattr(act_layer, "rotation_z", 0.0), "{:.1f}°", 0.5, -3600.0, 3600.0, "LAYER", "rotation_z", fw_v=44.0, li_v=act_idx)
+        elif cx + 190.0 <= max_opt_x:
+            draw_text(cx, by + 7.5, "Right-click Timeline or use + New to add layers", size=8, color=AE_TEXT_DIM)
 
     # --- Right side of Tools Bar: AE Workspace Tabs + Real-Time GPU Compositor Toggle ---
     rx = tx + tw - 10.0
@@ -1980,6 +2106,20 @@ def _get_effect_param_specs(etype: str) -> list[tuple]:
             ("Strength", "amount", "FLOAT", 0.03, 0.0, 2.0),
             ("Size / Spacing", "scale", "FLOAT", 0.15, 0.5, 40.0),
             ("Speed", "speed", "FLOAT", 0.1, 0.0, 20.0),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "SCANIMATE":
+        return [
+            ("H-Beam Wave", "amount", "FLOAT", 0.03, 0.0, 3.0),
+            ("V-Beam Fold", "intensity", "FLOAT", 0.03, 0.0, 3.0),
+            ("H-Frequency", "scale", "FLOAT", 0.1, 0.2, 20.0),
+            ("V-Frequency", "scale_y", "FLOAT", 0.1, 0.2, 20.0),
+            ("Beam Twist", "angle", "FLOAT", 1.0, -60.0, 60.0),
+            ("Osc Speed", "speed", "FLOAT", 0.1, 0.0, 20.0),
+            ("CRT Scanlines", "softness", "FLOAT", 0.02, 0.0, 1.0),
+            ("Phosphor Bloom", "radius", "FLOAT", 0.02, 0.0, 2.0),
+            ("Colorizer", "threshold", "FLOAT", 0.02, 0.0, 1.0),
+            ("Phosphor Tint", "color_a", "COLOR", 0, 0, 1),
             ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
         ]
     if etype == "VIGNETTE":
@@ -2572,10 +2712,26 @@ def _draw_left_properties_tab(scene, x, y, w, cy, min_y, clip_top, state: Studio
             draw_rect_outline(*sw, AE_TEXT_DIM)
             state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=-1, prop_name="gp_brush_color")
 
-        # Global Brush Size / Opacity / Eraser Size / Width Scale
+        # Brush Presets row (Marker / Airbrush / Calligraphy / Chalk)
+        cy -= 22
+        if min_y <= cy <= clip_top - 10:
+            presets = (("MARKER", "Marker"), ("AIRBRUSH", "Airbrush"), ("CALLIGRAPHY", "Callig"), ("CHALK", "Chalk"))
+            pw_b = (iw - 9.0) / 4.0
+            for pi, (pid, plbl) in enumerate(presets):
+                px_b = x + pad + pi * (pw_b + 3.0)
+                _draw_button(
+                    state, px_b, cy + 1, pw_b, 17, plbl,
+                    active=False, accent=(0.30, 0.36, 0.46, 1.0), size=8,
+                    action_id="GP_BRUSH_PRESET", preset_id=pid,
+                )
+
+        # Global Brush Size / Softness / Taper / Opacity / Smoothing / Eraser / Stroke Scale
         for lbl, tk, attr, fmt, step, mn, mx in (
-            ("Brush Size", "SCENE", "gp_brush_size", "{:.2f}", 0.005, 0.01, 2.0),
+            ("Brush Size  [ ]", "SCENE", "gp_brush_size", "{:.2f}", 0.005, 0.01, 2.0),
+            ("Brush Softness", "SCENE", "gp_brush_softness", "{:.0f}%", 1.0, 0.0, 100.0),
+            ("Brush Taper", "SCENE", "gp_brush_taper", "{:.0f}%", 1.0, 0.0, 100.0),
             ("Brush Opacity", "SCENE", "gp_brush_opacity", "{:.0f}%", 1.0, 1.0, 100.0),
+            ("Smoothing", "SCENE", "gp_brush_smoothing", "{:.0f}", 0.08, 0.0, 6.0),
             ("Eraser Size", "SCENE", "gp_eraser_size", "{:.2f}", 0.01, 0.02, 3.0),
             ("Stroke Scale", "LAYER", "gp_stroke_scale", "{:.2f}x", 0.02, 0.1, 5.0),
         ):
@@ -2588,6 +2744,22 @@ def _draw_left_properties_tab(scene, x, y, w, cy, min_y, clip_top, state: Studio
                     val_c, fmt, step=step, min_val=mn, max_val=mx,
                     target_kind=tk, prop_name=attr, layer_index=idx,
                 )
+
+        # Layer Color Override toggle + swatch
+        cy -= 23
+        if min_y <= cy <= clip_top - 10:
+            use_ov = bool(getattr(layer, "gp_use_color_override", False))
+            _draw_button(
+                state, x + pad, cy + 1, iw - 54, 18,
+                "Override Layer Color: ON" if use_ov else "Override Layer Color: OFF",
+                active=use_ov, accent=AE_BLUE, size=8,
+                action_id="TOGGLE_GP_COLOR_OVERRIDE", layer_index=idx,
+            )
+            sw_ov = (x + w - pad - 48, cy + 1, 48, 18)
+            ov_c = getattr(layer, "solid_color", (1.0, 0.35, 0.20, 1.0))
+            draw_rect(*sw_ov, (ov_c[0], ov_c[1], ov_c[2], 1.0))
+            draw_rect_outline(*sw_ov, AE_TEXT_DIM)
+            state.register_widget(sw_ov, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=-1, prop_name="solid_color")
 
         # Write-On Animation Section (with Stopwatches!)
         cy -= 24
@@ -4933,7 +5105,10 @@ def apply_scrub_value(scene, drag: dict, val: float) -> None:
     attr = drag["prop_name"]
     if drag.get("target_kind") == "SCENE":
         if hasattr(ml, attr):
-            setattr(ml, attr, float(val))
+            if attr == "gp_brush_smoothing":
+                setattr(ml, attr, max(0, min(6, int(round(val)))))
+            else:
+                setattr(ml, attr, float(val))
         return
     li = drag["layer_index"]
     if not (0 <= li < len(ml.layers)):
@@ -5405,6 +5580,20 @@ def _dispatch_button(context, scene, w: dict, state: StudioUIState, ctrl_held: b
         layer.svg_use_color_override = not bool(getattr(layer, "svg_use_color_override", False))
         effects_engine.rebuild_layer_material(scene, layer)
         state.set_status(f"SVG Color Override: {'ON' if layer.svg_use_color_override else 'OFF'}")
+    elif act == "GP_BRUSH_PRESET":
+        from . import gp_paint
+        pid = str(w.get("preset_id", "MARKER"))
+        lbl = gp_paint.apply_brush_preset(scene, pid)
+        if lbl:
+            state.set_status(
+                f"Brush Preset -> {lbl} (Size {ml.gp_brush_size:.2f}, Softness {ml.gp_brush_softness:.0f}%, Taper {ml.gp_brush_taper:.0f}%)"
+            )
+    elif act == "TOGGLE_GP_COLOR_OVERRIDE":
+        from . import gp_paint
+        layer = ml.layers[w["layer_index"]]
+        layer.gp_use_color_override = not bool(getattr(layer, "gp_use_color_override", False))
+        gp_paint.sync_gp_layer(scene, layer, update_mask=True)
+        state.set_status(f"Paint Color Override: {'ON' if layer.gp_use_color_override else 'OFF'}")
     elif act == "GP_TOGGLE_WRITE_ON_MODE":
         from . import gp_paint
         layer = ml.layers[w["layer_index"]]

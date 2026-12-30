@@ -133,6 +133,40 @@ def _apply_uv_effects(nodes, links, uv_out, time_out, effects):
             links.new(sep.outputs["Z"], comb.inputs["Z"])
             cur_uv = comb.outputs["Vector"]
 
+        elif etype == "SCANIMATE":
+            # 1970s/80s Scanimate analog CRT beam deflection: H-oscillator wave + V-fold + beam twist/shear
+            sep = nodes.new("ShaderNodeSeparateXYZ")
+            links.new(cur_uv, sep.inputs["Vector"])
+            mix_f = max(0.0, min(1.0, float(eff.mix)))
+            # Horizontal scanline oscillator wave
+            _, freq_y = _math_node(nodes, links, "MULTIPLY", sep.outputs["Y"], max(0.2, float(eff.scale)) * math.tau)
+            _, phase_h = _math_node(nodes, links, "MULTIPLY", time_out, float(eff.speed) * 0.28)
+            _, arg_h = _math_node(nodes, links, "ADD", freq_y, phase_h)
+            _, wave_h = _math_node(nodes, links, "SINE", arg_h)
+            _, dx_osc = _math_node(nodes, links, "MULTIPLY", wave_h, float(eff.amount) * 0.10 * mix_f)
+            # Vertical analog beam fold / wave
+            _, freq_x = _math_node(nodes, links, "MULTIPLY", sep.outputs["X"], max(0.2, float(getattr(eff, "scale_y", 1.8))) * math.tau)
+            _, phase_v = _math_node(nodes, links, "MULTIPLY", time_out, float(eff.speed) * 0.20)
+            _, arg_v = _math_node(nodes, links, "ADD", freq_x, phase_v)
+            _, wave_v = _math_node(nodes, links, "SINE", arg_v)
+            _, dy_osc = _math_node(nodes, links, "MULTIPLY", wave_v, float(eff.intensity) * 0.08 * mix_f)
+            # Analog beam twist / diagonal shear
+            ang_rad = math.radians(max(-60.0, min(60.0, float(eff.angle))))
+            shear_k = math.tan(ang_rad) * 0.22 * mix_f
+            _, yc = _math_node(nodes, links, "SUBTRACT", sep.outputs["Y"], 0.5)
+            _, xc = _math_node(nodes, links, "SUBTRACT", sep.outputs["X"], 0.5)
+            _, dx_tw = _math_node(nodes, links, "MULTIPLY", yc, shear_k)
+            _, dy_tw = _math_node(nodes, links, "MULTIPLY", xc, shear_k * 0.35)
+            _, dx_tot = _math_node(nodes, links, "ADD", dx_osc, dx_tw)
+            _, dy_tot = _math_node(nodes, links, "ADD", dy_osc, dy_tw)
+            _, new_x = _math_node(nodes, links, "ADD", sep.outputs["X"], dx_tot)
+            _, new_y = _math_node(nodes, links, "ADD", sep.outputs["Y"], dy_tot)
+            comb = nodes.new("ShaderNodeCombineXYZ")
+            links.new(new_x, comb.inputs["X"])
+            links.new(new_y, comb.inputs["Y"])
+            links.new(sep.outputs["Z"], comb.inputs["Z"])
+            cur_uv = comb.outputs["Vector"]
+
         elif etype == "GLITCH_DISPLACE":
             # Horizontal scanline slice stepping with crisp WhiteNoise bands
             sep = nodes.new("ShaderNodeSeparateXYZ")
@@ -654,6 +688,58 @@ def _apply_shader_effects(
                 links.new(add_s, comb_a.inputs["Z"])
                 _, added_col = _vec_math_node(nodes, links, "ADD", cur_col, comb_a.outputs[0])
                 _, cur_col = _vec_math_node(nodes, links, "MAXIMUM", added_col, (0.0, 0.0, 0.0))
+
+        elif etype == "SCANIMATE":
+            # Scanimate CRT scanlines + analog phosphor colorizer + luminous bloom boost
+            scan_depth = max(0.0, min(1.0, float(eff.softness))) * 0.58 * mix_fac
+            if scan_depth > 1e-4:
+                sep_sc = nodes.new("ShaderNodeSeparateXYZ")
+                links.new(screen_uv, sep_sc.inputs["Vector"])
+                _, sc_arg = _math_node(nodes, links, "MULTIPLY", sep_sc.outputs["Y"], 180.0 * math.tau)
+                _, sc_ph = _math_node(nodes, links, "MULTIPLY", time_out, float(eff.speed) * 0.4)
+                _, sc_sum = _math_node(nodes, links, "ADD", sc_arg, sc_ph)
+                _, sc_sin = _math_node(nodes, links, "SINE", sc_sum)
+                _, sc_01 = _math_node(nodes, links, "MULTIPLY_ADD", sc_sin, 0.5, 0.5)
+                _, sc_sub = _math_node(nodes, links, "MULTIPLY", sc_01, scan_depth)
+                _, sc_mul = _math_node(nodes, links, "SUBTRACT", 1.0, sc_sub)
+                sc_node = nodes.new("ShaderNodeVectorMath")
+                sc_node.operation = "SCALE"
+                links.new(cur_col, sc_node.inputs[0])
+                links.new(sc_mul, sc_node.inputs["Scale"])
+                cur_col = sc_node.outputs[0]
+
+            col_mix = max(0.0, min(1.0, float(eff.threshold))) * mix_fac
+            if col_mix > 1e-4:
+                # Classic Scanimate analog video colorizer: luminance drives phosphor tint -> hot CRT highlights
+                lum_n = nodes.new("ShaderNodeRGBToBW")
+                links.new(cur_col, lum_n.inputs["Color"])
+                tint_rgb = (float(eff.color_a[0]), float(eff.color_a[1]), float(eff.color_a[2]))
+                # Colorize midtones with phosphor tint and push bright highlights toward warm CRT white
+                sc_tint = nodes.new("ShaderNodeVectorMath")
+                sc_tint.operation = "SCALE"
+                sc_tint.inputs[0].default_value = tint_rgb
+                links.new(lum_n.outputs["Val"], sc_tint.inputs["Scale"])
+                _, hi_pow = _math_node(nodes, links, "POWER", lum_n.outputs["Val"], 2.2)
+                _, hi_fac = _math_node(nodes, links, "MULTIPLY", hi_pow, 0.65)
+                comb_hi = nodes.new("ShaderNodeCombineXYZ")
+                links.new(hi_fac, comb_hi.inputs["X"])
+                links.new(hi_fac, comb_hi.inputs["Y"])
+                links.new(hi_fac, comb_hi.inputs["Z"])
+                _, synth_col = _vec_math_node(nodes, links, "ADD", sc_tint.outputs[0], comb_hi.outputs[0])
+                mix_sc = nodes.new("ShaderNodeMix")
+                mix_sc.data_type = "RGBA"
+                mix_sc.blend_type = "MIX"
+                mix_sc.inputs["Factor"].default_value = col_mix
+                links.new(cur_col, mix_sc.inputs["A"])
+                links.new(synth_col, mix_sc.inputs["B"])
+                cur_col = mix_sc.outputs["Result"]
+
+            bloom_amt = max(0.0, float(eff.radius)) * mix_fac
+            if bloom_amt > 1e-4:
+                if isinstance(emission_boost, (int, float)):
+                    emission_boost = float(emission_boost) + bloom_amt * 1.4
+                else:
+                    _, emission_boost = _math_node(nodes, links, "ADD", emission_boost, bloom_amt * 1.4)
 
         # --- Classic After Effects Transitions (Wipes) ---
         elif etype == "LINEAR_WIPE":
@@ -2345,6 +2431,63 @@ def _apply_compositor_effect_node(
             mix_s.name = f"ML_FX_{fx_i}_SCANLINES_MIX"
             mix_s.location = (x_pos + 450, 0)
             x_pos += 600
+
+        elif etype == "SCANIMATE":
+            # 1970s/80s Scanimate CRT pass: analog barrel & RGB phosphor dispersion + bloom + scanlines + colorizer
+            try:
+                ld = nodes.new("CompositorNodeLensdist")
+                ld.name = f"ML_FX_{fx_i}_SCANIMATE_CRT"
+                ld.location = (x_pos, 0)
+                compat.comp_set_input(ld, ("Distortion",), max(-0.5, min(0.5, float(eff.amount) * 0.08 * eff_mix)))
+                compat.comp_set_input(ld, ("Dispersion",), max(0.0, min(0.5, float(eff.radius) * 0.08 * eff_mix)))
+                links.new(cur_sock, compat.comp_get_socket(ld.inputs, "Image", fallback_index=0))
+                cur_sock = compat.comp_get_socket(ld.outputs, "Image", fallback_index=0)
+                x_pos += 180
+            except Exception:
+                pass
+
+            if float(eff.radius) > 0.01:
+                try:
+                    gl = nodes.new("CompositorNodeGlare")
+                    gl.name = f"ML_FX_{fx_i}_SCANIMATE_BLOOM"
+                    gl.location = (x_pos, 0)
+                    if not compat.comp_set_input(gl, ("Glare Type", "Type"), "FOG_GLOW"):
+                        if hasattr(gl, "glare_type"):
+                            gl.glare_type = "FOG_GLOW"
+                    compat.comp_set_input(gl, ("Threshold",), 0.45)
+                    compat.comp_set_input(gl, ("Strength",), max(0.0, min(3.0, float(eff.radius) * 1.4 * eff_mix)))
+                    links.new(cur_sock, compat.comp_get_socket(gl.inputs, "Image", fallback_index=0))
+                    cur_sock = compat.comp_get_socket(gl.outputs, "Image", fallback_index=0)
+                    x_pos += 180
+                except Exception:
+                    pass
+
+            if float(eff.softness) > 0.01:
+                img = _get_or_create_comp_scanline_image(max(2.0, float(eff.scale) * 2.0))
+                img_node = nodes.new("CompositorNodeImage")
+                img_node.name = f"ML_FX_{fx_i}_SCANIMATE_SCAN"
+                img_node.location = (x_pos, -220)
+                if img is not None:
+                    img_node.image = img
+                s_sock = _scale_comp_image_to_render(
+                    nodes, links, compat.comp_get_socket(img_node.outputs, "Image", fallback_index=0), x_pos + 140, -220
+                )
+                mix_sc, cur_sock = compat.comp_mix_rgba(
+                    nodes, links, "MULTIPLY",
+                    min(1.0, max(0.0, float(eff.softness) * 0.65 * eff_mix)),
+                    cur_sock, s_sock,
+                )
+                mix_sc.name = f"ML_FX_{fx_i}_SCANIMATE_SCAN_MIX"
+                mix_sc.location = (x_pos + 300, 0)
+                x_pos += 440
+
+            col_fac = min(1.0, max(0.0, float(eff.threshold) * 0.65 * eff_mix))
+            if col_fac > 1e-4:
+                tint_c = (float(eff.color_a[0]), float(eff.color_a[1]), float(eff.color_a[2]), 1.0)
+                mix_t, cur_sock = compat.comp_mix_rgba(nodes, links, "COLOR", col_fac, cur_sock, tint_c)
+                mix_t.name = f"ML_FX_{fx_i}_SCANIMATE_TINT"
+                mix_t.location = (x_pos, 0)
+                x_pos += 180
 
         elif etype == "VIGNETTE":
             em = nodes.new("CompositorNodeEllipseMask")

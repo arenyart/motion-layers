@@ -187,6 +187,7 @@ EFFECT_TYPE_ITEMS = [
     ("FILM_GRAIN", "Film Grain", "Animated organic analog cinema grain", "Film"),
     ("VIGNETTE", "Vignette", "Soft darkened lens border falloff", "Film"),
     ("SCANLINES", "CRT Scanlines", "Retro monitor horizontal scanlines & flicker", "Film"),
+    ("SCANIMATE", "Scanimate (Analog Synth)", "1970s/80s CRT analog video synthesizer — beam fold/wave, twist, scanlines, phosphor bloom & colorizer", "Film"),
     # --- Blender Real-Time Compositor GPU Effects (24) ---
     ("COMP_GLARE", "Glare / Streaks (GPU)", "Blender real-time GPU optical streaks & glare", "Compositor (GPU)"),
     ("COMP_FOG_GLOW", "Fog Glow / Bloom (GPU)", "Blender real-time GPU soft atmospheric bloom", "Compositor (GPU)"),
@@ -274,6 +275,19 @@ EFFECT_DEFAULTS = {
     "FILM_GRAIN": {"amount": 0.45, "scale": 1.8, "speed": 1.0},
     "VIGNETTE": {"intensity": 0.85, "softness": 0.5, "amount": 0.5},
     "SCANLINES": {"amount": 0.55, "scale": 4.0, "speed": 1.0},
+    "SCANIMATE": {
+        "amount": 0.45,
+        "intensity": 0.25,
+        "scale": 2.5,
+        "scale_y": 1.8,
+        "angle": 12.0,
+        "speed": 2.0,
+        "softness": 0.45,
+        "radius": 0.35,
+        "threshold": 0.35,
+        "color_a": (1.0, 0.42, 0.12, 1.0),
+        "mix": 1.0,
+    },
     "COMP_GLARE": {"intensity": 1.0, "threshold": 0.7, "scale": 4.0, "angle": 15.0, "softness": 0.85},
     "COMP_FOG_GLOW": {"intensity": 1.0, "threshold": 0.65, "softness": 0.75},
     "COMP_GHOSTS": {"intensity": 1.0, "threshold": 0.75, "scale": 3.0, "amount": 0.25},
@@ -1088,6 +1102,16 @@ class MotionStudioSceneSettings(PropertyGroup):
         name="Brush Smoothing",
         description="Stroke smoothing iterations",
         default=2, min=0, max=6,
+    )
+    gp_brush_softness: FloatProperty(
+        name="Brush Softness",
+        description="Brush edge softness / feathering (0% = hard marker, 100% = soft airbrush)",
+        default=0.0, min=0.0, max=100.0, subtype="PERCENTAGE",
+    )
+    gp_brush_taper: FloatProperty(
+        name="Brush Taper",
+        description="Taper stroke thickness toward start & end tips (0% = uniform, 100% = calligraphic points)",
+        default=0.0, min=0.0, max=100.0, subtype="PERCENTAGE",
     )
     active_workspace: EnumProperty(
         name="AE Workspace",
