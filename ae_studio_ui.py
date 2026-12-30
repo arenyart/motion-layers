@@ -692,6 +692,11 @@ def draw_layer_type_icon(ltype: str, cx: float, cy: float, col) -> None:
         draw_polyline(((cx - 5.2, cy - 3.2), (cx + 5.2, cy - 3.2), (cx + 3.2, cy + 2.6), (cx - 3.2, cy + 2.6)), col, closed=True)
         draw_line(cx - 4.2, cy - 0.4, cx + 4.2, cy - 0.4, col)
         draw_line(cx, cy - 3.2, cx, cy + 2.6, col)
+    elif ltype == "GREASE_PENCIL":
+        # Paint brush diagonal stroke + nib tip
+        draw_line(cx - 4.2, cy - 3.8, cx + 3.8, cy + 4.2, col)
+        draw_line(cx - 3.2, cy - 4.4, cx + 4.4, cy + 3.2, col)
+        draw_circle(cx - 3.8, cy - 3.8, 1.8, col, segments=10)
     else:
         draw_rounded_rect_outline(cx - 4.0, cy - 4.0, 8.0, 8.0, 1.4, col)
 
@@ -821,6 +826,16 @@ def _draw_tool_icon(tid: str, cx: float, cy: float, col) -> None:
         draw_rect(cx + 4.0, cy + 2.8, 1.4, 2.0, col)
         draw_rect(cx - 1.0, cy - 5.8, 2.0, 10.6, col)
         draw_rect(cx - 3.0, cy - 6.0, 6.0, 1.4, col)
+    elif tid == "BRUSH":
+        # After Effects-style Paintbrush handle + teardrop bristles
+        draw_poly(((cx - 1.0, cy - 1.2), (cx + 5.2, cy + 5.6), (cx + 6.4, cy + 4.2), (cx + 0.6, cy - 2.4)), col)
+        draw_poly(((cx - 1.2, cy - 1.4), (cx - 4.8, cy - 2.4), (cx - 5.6, cy - 5.8), (cx - 2.2, cy - 5.2), (cx + 0.4, cy - 2.6)), (col[0], col[1], col[2], 0.85))
+    elif tid == "ERASER":
+        # Angled two-tone block eraser
+        draw_poly(((cx - 5.2, cy - 2.2), (cx - 0.6, cy + 4.8), (cx + 5.2, cy + 1.8), (cx + 0.6, cy - 5.0)), (col[0], col[1], col[2], 0.25))
+        draw_polyline(((cx - 5.2, cy - 2.2), (cx - 0.6, cy + 4.8), (cx + 5.2, cy + 1.8), (cx + 0.6, cy - 5.0)), col, closed=True)
+        draw_line(cx - 2.8, cy + 1.4, cx + 2.8, cy - 1.6, col)
+        draw_line(cx - 5.4, cy - 5.4, cx + 5.4, cy - 5.4, col)
 
 
 def format_timecode(frame: int, fps: int = 30) -> str:
@@ -1391,6 +1406,10 @@ def _draw_top_toolbar(context, scene, rects: StudioRects, state: StudioUIState):
             ("MASK", "Pen / Mask Tool (G)"),
             ("TEXT", "Type Tool (T)"),
         ),
+        (
+            ("BRUSH", "Brush / Paint Tool (B)"),
+            ("ERASER", "Eraser Tool (Ctrl+B)"),
+        ),
     )
 
     for g_idx, group in enumerate(tool_groups):
@@ -1435,6 +1454,7 @@ def _draw_top_toolbar(context, scene, rects: StudioRects, state: StudioUIState):
         ("TEXT", "Text", (0.90, 0.36, 0.34, 1.0), 46.0),
         ("SHAPE", "Shape", (0.24, 0.60, 0.96, 1.0), 54.0),
         ("SOLID", "Solid", (0.20, 0.76, 0.80, 1.0), 50.0),
+        ("GREASE_PENCIL", "Paint", (0.95, 0.52, 0.18, 1.0), 50.0),
         ("ADJUSTMENT", "Adj", (0.68, 0.48, 0.94, 1.0), 44.0),
     )
     for ltype, lbl, dot_col, bw in quick_layers:
@@ -1844,6 +1864,15 @@ def _draw_left_effects_tab(scene, x, y, w, cy, min_y, clip_top, state: StudioUIS
                 draw_rect(*sw_rect, (col[0], col[1], col[2], 1.0))
                 draw_rect_outline(*sw_rect, AE_BORDER_SUB)
                 state.register_widget(sw_rect, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=e_idx, prop_name=p_attr)
+            elif p_kind == "MODE_TOGGLE":
+                cur_m = str(getattr(eff, p_attr, "LINEAR"))
+                is_rad = (cur_m == "RADIAL")
+                lbl_m = "Radial Ramp" if is_rad else "Linear Ramp"
+                _draw_button(
+                    state, val_col_x, cy + 1, val_col_w, 18, lbl_m,
+                    active=is_rad, accent=AE_BLUE, size=8,
+                    action_id="TOGGLE_EFFECT_MODE", layer_index=idx, effect_index=e_idx, prop_name=p_attr,
+                )
         cy -= 4
 
 
@@ -1886,10 +1915,14 @@ def _get_effect_param_specs(etype: str) -> list[tuple]:
         return specs
     if etype == "GRADIENT_RAMP":
         return [
+            ("Ramp Shape", "mode", "MODE_TOGGLE", 0, 0, 1),
+            ("Start X", "offset_x", "FLOAT", 0.01, -2.0, 2.0),
+            ("Start Y", "offset_y", "FLOAT", 0.01, -2.0, 2.0),
             ("Start Color", "color_a", "COLOR", 0, 0, 1),
+            ("End X", "end_x", "FLOAT", 0.01, -2.0, 2.0),
+            ("End Y", "end_y", "FLOAT", 0.01, -2.0, 2.0),
             ("End Color", "color_b", "COLOR", 0, 0, 1),
-            ("Angle", "angle", "FLOAT", 1.0, -360.0, 360.0),
-            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+            ("Blend", "mix", "FLOAT", 0.02, 0.0, 1.0),
         ]
     if etype == "FOUR_COLOR_GRADIENT":
         return [
@@ -2112,6 +2145,110 @@ def _get_effect_param_specs(etype: str) -> list[tuple]:
             ("Gamma", "intensity", "FLOAT", 0.03, 0.1, 4.0),
             ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
         ]
+    if etype == "LINEAR_WIPE":
+        return [
+            ("Completion", "amount", "FLOAT", 0.02, 0.0, 1.0),
+            ("Wipe Angle", "angle", "FLOAT", 2.0, -360.0, 360.0),
+            ("Feather", "softness", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "RADIAL_WIPE":
+        return [
+            ("Completion", "amount", "FLOAT", 0.02, 0.0, 1.0),
+            ("Start Angle", "angle", "FLOAT", 2.0, -360.0, 360.0),
+            ("Feather", "softness", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "VENETIAN_BLINDS":
+        return [
+            ("Completion", "amount", "FLOAT", 0.02, 0.0, 1.0),
+            ("Direction", "angle", "FLOAT", 2.0, -360.0, 360.0),
+            ("Strips", "scale", "FLOAT", 0.25, 1.0, 60.0),
+            ("Feather", "softness", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "IRIS_WIPE":
+        return [
+            ("Completion", "amount", "FLOAT", 0.02, 0.0, 1.0),
+            ("Feather", "softness", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "CHECKERBOARD":
+        return [
+            ("Tile Scale", "scale", "FLOAT", 0.25, 1.0, 80.0),
+            ("Color A", "color_a", "COLOR", 0, 0, 1),
+            ("Color B", "color_b", "COLOR", 0, 0, 1),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "CIRCLE_GEN":
+        return [
+            ("Radius", "radius", "FLOAT", 0.01, 0.01, 1.0),
+            ("Feather", "softness", "FLOAT", 0.01, 0.0, 1.0),
+            ("Center X", "offset_x", "FLOAT", 0.01, 0.0, 1.0),
+            ("Center Y", "offset_y", "FLOAT", 0.01, 0.0, 1.0),
+            ("Color", "color_a", "COLOR", 0, 0, 1),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "FRACTAL_NOISE":
+        return [
+            ("Contrast", "amount", "FLOAT", 0.04, 0.05, 5.0),
+            ("Brightness", "offset_x", "FLOAT", 0.02, -1.0, 1.0),
+            ("Scale", "scale", "FLOAT", 0.15, 0.2, 50.0),
+            ("Evolution", "speed", "FLOAT", 0.1, 0.0, 20.0),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "CC_LIGHT_SWEEP":
+        return [
+            ("Sweep Pos", "offset_x", "FLOAT", 0.02, -0.5, 1.5),
+            ("Direction", "angle", "FLOAT", 2.0, -360.0, 360.0),
+            ("Width", "radius", "FLOAT", 0.01, 0.01, 1.0),
+            ("Intensity", "intensity", "FLOAT", 0.05, 0.0, 10.0),
+            ("Sweep Color", "color_a", "COLOR", 0, 0, 1),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "ROUGHEN_EDGES":
+        return [
+            ("Border", "amount", "FLOAT", 0.02, 0.0, 0.95),
+            ("Scale", "scale", "FLOAT", 0.2, 0.5, 50.0),
+            ("Evolution", "speed", "FLOAT", 0.1, 0.0, 20.0),
+            ("Softness", "softness", "FLOAT", 0.02, 0.01, 1.0),
+        ]
+    if etype == "FIND_EDGES":
+        return [
+            ("Edge Gain", "intensity", "FLOAT", 0.05, 0.2, 8.0),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "VIBRANCE":
+        return [
+            ("Vibrance", "amount", "FLOAT", 0.03, -1.0, 2.0),
+            ("Strength", "intensity", "FLOAT", 0.04, 0.0, 3.0),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "PHOTO_FILTER":
+        return [
+            ("Filter Color", "color_a", "COLOR", 0, 0, 1),
+            ("Density", "amount", "FLOAT", 0.02, 0.0, 1.0),
+            ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype == "MIRROR":
+        return [
+            ("Angle", "angle", "FLOAT", 2.0, -360.0, 360.0),
+            ("Center X", "offset_x", "FLOAT", 0.01, 0.0, 1.0),
+            ("Center Y", "offset_y", "FLOAT", 0.01, 0.0, 1.0),
+        ]
+    if etype == "TWIRL":
+        return [
+            ("Twirl Angle", "amount", "FLOAT", 0.05, -5.0, 5.0),
+            ("Radius", "radius", "FLOAT", 0.01, 0.05, 1.5),
+            ("Center X", "offset_x", "FLOAT", 0.01, 0.0, 1.0),
+            ("Center Y", "offset_y", "FLOAT", 0.01, 0.0, 1.0),
+        ]
+    if etype == "EXTRACT_LUMA":
+        return [
+            ("Black Point", "threshold", "FLOAT", 0.02, 0.0, 1.0),
+            ("Softness", "softness", "FLOAT", 0.02, 0.01, 1.0),
+        ]
+    if etype == "SIMPLE_CHOKER":
+        return [
+            ("Choke Matte", "amount", "FLOAT", 0.02, -0.85, 0.85),
+            ("Softness", "softness", "FLOAT", 0.02, 0.01, 1.0),
+        ]
     if etype == "LEVELS":
         return [
             ("Black Point", "offset_x", "FLOAT", 0.01, 0.0, 0.95),
@@ -2128,12 +2265,18 @@ def _get_effect_param_specs(etype: str) -> list[tuple]:
             ("Cutoff", "threshold", "FLOAT", 0.02, 0.0, 1.0),
             ("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0),
         ]
-    if etype in ("TINT", "TRITONE", "CHECKER_GRID"):
+    if etype == "CHECKER_GRID":
+        return [
+            ("Grid Color", "color_a", "COLOR", 0, 0, 1),
+            ("Grid Size X", "scale", "FLOAT", 0.25, 1.0, 80.0),
+            ("Grid Size Y", "scale_y", "FLOAT", 0.25, 1.0, 80.0),
+            ("Line Width", "radius", "FLOAT", 0.005, 0.005, 1.0),
+            ("Opacity", "mix", "FLOAT", 0.02, 0.0, 1.0),
+        ]
+    if etype in ("TINT", "TRITONE"):
         specs = [("Color A", "color_a", "COLOR", 0, 0, 1), ("Color B", "color_b", "COLOR", 0, 0, 1)]
         if etype == "TRITONE":
             specs.append(("Color C", "color_c", "COLOR", 0, 0, 1))
-        if etype == "CHECKER_GRID":
-            specs.append(("Scale", "scale", "FLOAT", 0.2, 1.0, 80.0))
         specs.append(("Mix", "mix", "FLOAT", 0.02, 0.0, 1.0))
         return specs
     return [
@@ -2298,16 +2441,25 @@ def _draw_left_properties_tab(scene, x, y, w, cy, min_y, clip_top, state: Studio
         if min_y <= cy <= clip_top - 10:
             sk_lbl = dict((k, l) for k, l, _ in SHAPE_KIND_ITEMS).get(layer.shape_kind, layer.shape_kind)
             _draw_button(state, x + pad, cy, iw, 22, f"Shape: {sk_lbl} v", action_id="OPEN_SHAPE_MENU", layer_index=idx, mx=x + pad, my=cy)
-        for lbl, attr, step, mn, mx, fmt in (
+        shape_fields = [
             ("Width", "shape_width", 0.04, 0.05, 30.0, "{:.2f}"),
             ("Height", "shape_height", 0.04, 0.05, 30.0, "{:.2f}"),
+        ]
+        if layer.shape_kind == "ROUNDED_RECT":
+            shape_fields.append(("Roundness", "corner_radius", 0.01, 0.0, 5.0, "{:.2f}"))
+        elif layer.shape_kind in ("POLYGON", "STAR"):
+            shape_fields.append(("Sides", "polygon_sides", 1.0, 3.0, 64.0, "{:.0f}"))
+            if layer.shape_kind == "STAR":
+                shape_fields.append(("Inner Ratio", "star_inner_ratio", 0.01, 0.1, 0.95, "{:.2f}"))
+        shape_fields.extend([
             ("Stroke W", "stroke_width", 0.003, 0.002, 0.8, "{:.3f}"),
             ("Trim Start", "trim_start", 0.5, 0.0, 100.0, "{:.0f}%"),
             ("Trim End", "trim_end", 0.5, 0.0, 100.0, "{:.0f}%"),
-        ):
+        ])
+        for lbl, attr, step, mn, mx, fmt in shape_fields:
             cy -= 24
             if min_y <= cy <= clip_top - 10:
-                if attr in ("trim_start", "trim_end"):
+                if attr in ("corner_radius", "trim_start", "trim_end"):
                     is_a = animation.has_property_keyframes(scene, idx, attr)
                     draw_stopwatch_icon(x + pad + 8, cy + 9, is_a)
                     state.register_widget((x + pad, cy, 18, 20), "BUTTON", action_id="TOGGLE_STOPWATCH", layer_index=idx, prop_name=attr)
@@ -2398,6 +2550,125 @@ def _draw_left_properties_tab(scene, x, y, w, cy, min_y, clip_top, state: Studio
             draw_rect(*sw, (c[0], c[1], c[2], 1.0))
             draw_rect_outline(*sw, AE_TEXT_DIM)
             state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=-1, prop_name="solid_color")
+
+    elif layer.layer_type == "GREASE_PENCIL":
+        from . import gp_paint
+        n_strokes = len(gp_paint.load_strokes(layer))
+        cy -= 22
+        if min_y <= cy <= clip_top - 10:
+            draw_text(x + pad, cy + 4, f"PAINT / GREASE PENCIL ({n_strokes} strokes)", size=10, color=(0.98, 0.68, 0.34, 1.0))
+
+        # Brush / Eraser mode buttons + Brush Color swatch
+        cy -= 24
+        if min_y <= cy <= clip_top - 10:
+            is_br = (ml.active_tool == "BRUSH")
+            is_er = (ml.active_tool == "ERASER")
+            bw_t = (iw - 58) * 0.5
+            _draw_button(state, x + pad, cy + 1, bw_t, 19, "Brush (B)", active=is_br, accent=AE_BLUE, size=8, action_id="SET_TOOL", tool="BRUSH")
+            _draw_button(state, x + pad + bw_t + 4, cy + 1, bw_t, 19, "Eraser", active=is_er, accent=(0.82, 0.28, 0.28, 1.0), size=8, action_id="SET_TOOL", tool="ERASER")
+            sw = (x + w - pad - 48, cy + 1, 48, 19)
+            bc = getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0))
+            draw_rect(*sw, (bc[0], bc[1], bc[2], 1.0))
+            draw_rect_outline(*sw, AE_TEXT_DIM)
+            state.register_widget(sw, "BUTTON", action_id="PICK_COLOR", layer_index=idx, effect_index=-1, prop_name="gp_brush_color")
+
+        # Global Brush Size / Opacity / Eraser Size / Width Scale
+        for lbl, tk, attr, fmt, step, mn, mx in (
+            ("Brush Size", "SCENE", "gp_brush_size", "{:.2f}", 0.005, 0.01, 2.0),
+            ("Brush Opacity", "SCENE", "gp_brush_opacity", "{:.0f}%", 1.0, 1.0, 100.0),
+            ("Eraser Size", "SCENE", "gp_eraser_size", "{:.2f}", 0.01, 0.02, 3.0),
+            ("Stroke Scale", "LAYER", "gp_stroke_scale", "{:.2f}x", 0.02, 0.1, 5.0),
+        ):
+            cy -= 23
+            if min_y <= cy <= clip_top - 10:
+                draw_text(x + pad + 4, cy + 6, lbl, size=9, color=AE_TEXT_DIM)
+                val_c = getattr(ml, attr, 0.1) if tk == "SCENE" else getattr(layer, attr, 1.0)
+                _draw_scrub_field(
+                    state, x + w - pad - 82, cy + 1, 82, 18,
+                    val_c, fmt, step=step, min_val=mn, max_val=mx,
+                    target_kind=tk, prop_name=attr, layer_index=idx,
+                )
+
+        # Write-On Animation Section (with Stopwatches!)
+        cy -= 24
+        if min_y <= cy <= clip_top - 10:
+            draw_line(x + pad, cy + 18, x + w - pad, cy + 18, AE_BORDER_SUB)
+            draw_text(x + pad, cy + 3, "WRITE-ON ANIMATION", size=9, color=AE_BLUE_BRIGHT)
+            wmode = str(getattr(layer, "gp_write_on_mode", "SEQUENTIAL"))
+            _draw_button(
+                state, x + w - pad - 86, cy, 86, 17,
+                "Sequential" if wmode == "SEQUENTIAL" else "Simultaneous",
+                active=True, accent=(0.24, 0.34, 0.50, 1.0), size=8,
+                action_id="GP_TOGGLE_WRITE_ON_MODE", layer_index=idx,
+            )
+
+        for lbl, attr, fmt, step, mn, mx, has_sw in (
+            ("Write-On Start", "gp_write_on_start", "{:.1f}%", 0.5, 0.0, 100.0, True),
+            ("Write-On End", "gp_write_on_end", "{:.1f}%", 0.5, 0.0, 100.0, True),
+            ("Write-On Offset", "gp_write_on_offset", "{:.1f}%", 0.5, 0.0, 100.0, False),
+        ):
+            cy -= 23
+            if min_y <= cy <= clip_top - 10:
+                if has_sw:
+                    has_kf = animation.has_property_keyframes(scene, idx, attr)
+                    sw_r = (x + pad, cy + 2, 16, 16)
+                    draw_stopwatch_icon(sw_r[0] + 8, sw_r[1] + 8, has_kf)
+                    state.register_widget(sw_r, "BUTTON", action_id="TOGGLE_STOPWATCH", layer_index=idx, prop_name=attr)
+                draw_text(x + pad + (20 if has_sw else 4), cy + 6, lbl, size=9, color=AE_TEXT_DIM)
+                _draw_scrub_field(
+                    state, x + w - pad - 82, cy + 1, 82, 18,
+                    getattr(layer, attr, 0.0), fmt, step=step, min_val=mn, max_val=mx,
+                    target_kind="LAYER", prop_name=attr, layer_index=idx,
+                )
+
+        cy -= 25
+        if min_y <= cy <= clip_top - 10:
+            _draw_button(
+                state, x + pad, cy + 1, iw, 19,
+                "Animate Write-On (0% -> 100%)",
+                active=True, accent=AE_BLUE, size=8,
+                action_id="GP_ANIMATE_WRITE_ON", layer_index=idx,
+            )
+
+        # Grease Pencil as Mask / Track Matte Section
+        cy -= 26
+        if min_y <= cy <= clip_top - 10:
+            draw_line(x + pad, cy + 20, x + w - pad, cy + 20, AE_BORDER_SUB)
+            draw_text(x + pad, cy + 4, "MASK / TRACK MATTE", size=9, color=(1.0, 0.84, 0.36, 1.0))
+
+        cy -= 23
+        if min_y <= cy <= clip_top - 10:
+            draw_text(x + pad + 4, cy + 6, "Mask Feather", size=9, color=AE_TEXT_DIM)
+            _draw_scrub_field(
+                state, x + w - pad - 82, cy + 1, 82, 18,
+                getattr(layer, "gp_mask_feather", 0.02), "{:.3f}", step=0.005, min_val=0.0, max_val=0.5,
+                target_kind="LAYER", prop_name="gp_mask_feather", layer_index=idx,
+            )
+
+        cy -= 25
+        if min_y <= cy <= clip_top - 10:
+            half_w = (iw - 4) * 0.5
+            _draw_button(
+                state, x + pad, cy + 1, half_w, 19, "Mask Layer Below",
+                size=8, action_id="GP_USE_AS_MASK", layer_index=idx, inverted=False,
+            )
+            _draw_button(
+                state, x + pad + half_w + 4, cy + 1, half_w, 19, "Invert Mask Below",
+                size=8, action_id="GP_USE_AS_MASK", layer_index=idx, inverted=True,
+            )
+
+        # Stroke Actions & Native Blender GP Draw Mode
+        cy -= 25
+        if min_y <= cy <= clip_top - 10:
+            half_w = (iw - 4) * 0.5
+            _draw_button(state, x + pad, cy + 1, half_w, 19, "Undo Stroke", size=8, action_id="GP_UNDO_STROKE", layer_index=idx)
+            _draw_button(state, x + pad + half_w + 4, cy + 1, half_w, 19, "Clear Strokes", size=8, action_id="GP_CLEAR_STROKES", layer_index=idx)
+
+        cy -= 25
+        if min_y <= cy <= clip_top - 10:
+            half_w = (iw - 4) * 0.5
+            _draw_button(state, x + pad, cy + 1, half_w, 19, "Native GP Draw", size=8, action_id="GP_NATIVE_DRAW", layer_index=idx)
+            _draw_button(state, x + pad + half_w + 4, cy + 1, half_w, 19, "Sync Native GP", size=8, action_id="GP_SYNC_NATIVE", layer_index=idx)
 
     layer_masks = getattr(layer, "masks", ())
     # Universal Animated Masks section (works on Regular AND Adjustment Layers!)
@@ -3819,6 +4090,7 @@ def open_top_menu(context, menu_id: str, mx: float, my: float, state: StudioUISt
             ("New Text (Ctrl+Alt+Shift+T)", False, _add("TEXT")),
             ("New Shape Layer", False, _add("SHAPE")),
             ("New Solid (Ctrl+Y)", False, _add("SOLID")),
+            ("New Paint / Grease Pencil Layer (B)", False, _add("GREASE_PENCIL")),
             ("New Image Layer...", False, _add("IMAGE")),
             ("New Video Layer...", False, _add("VIDEO")),
             ("Import SVG Vector Logo (.svg)...", False, lambda: bpy.ops.motion_layers.import_svg("INVOKE_DEFAULT")),
@@ -3833,6 +4105,42 @@ def open_top_menu(context, menu_id: str, mx: float, my: float, state: StudioUISt
             ("Center Layer in Comp", False, lambda: (align_layer_to_comp(scene, ml.active_layer_index, "HCENTER"), align_layer_to_comp(scene, ml.active_layer_index, "VCENTER"))),
             ("Reset Transform", False, lambda: reset_layer_transform(scene, ml.active_layer_index)),
         ]
+    elif menu_id == "TIMELINE_CTX":
+        def _del_selected():
+            from . import gpu_timeline
+            sel_l = sorted(gpu_timeline.get_selected_layers(), reverse=True)
+            if len(sel_l) > 1:
+                cnt = 0
+                for li in sel_l:
+                    if 0 <= li < len(ml.layers) and layer_manager.delete_layer(scene, li):
+                        cnt += 1
+                gpu_timeline.clear_timeline_selection()
+                state.set_status(f"Deleted {cnt} layers")
+            elif 0 <= ml.active_layer_index < len(ml.layers):
+                lname = ml.layers[ml.active_layer_index].name
+                if layer_manager.delete_layer(scene, ml.active_layer_index):
+                    gpu_timeline.clear_timeline_selection()
+                    state.set_status(f"Deleted layer '{lname}'")
+
+        items = [
+            ("New > Text Layer (Ctrl+Alt+Shift+T)", False, _add("TEXT")),
+            ("New > Shape Layer", False, _add("SHAPE")),
+            ("New > Solid (Ctrl+Y)", False, _add("SOLID")),
+            ("New > Paint / Grease Pencil Layer (B)", False, _add("GREASE_PENCIL")),
+            ("New > Adjustment Layer (Ctrl+Alt+Y)", False, _add("ADJUSTMENT")),
+            ("New > Null Object", False, _add("NULL")),
+            ("New > Image Layer...", False, _add("IMAGE")),
+            ("New > Video Layer...", False, _add("VIDEO")),
+            ("New > Import SVG Vector Logo (.svg)...", False, lambda: bpy.ops.motion_layers.import_svg("INVOKE_DEFAULT")),
+            ("New > Reflective Floor", False, _add("REFLECTIVE_FLOOR")),
+        ]
+        if 0 <= ml.active_layer_index < len(ml.layers):
+            items.extend([
+                ("Duplicate Layer (Ctrl+D)", False, lambda: layer_manager.duplicate_layer(scene, ml.active_layer_index)),
+                ("Split Layer at Playhead (Ctrl+Shift+D)", False, lambda: layer_manager.split_layer_at_frame(scene, ml.active_layer_index)),
+                ("Pre-Compose Layer (Ctrl+Shift+C)", False, lambda: _dispatch_button(context, scene, {"action_id": "PRECOMPOSE_LAYER"}, state)),
+                ("Delete Selected Layer(s) (Del)", False, _del_selected),
+            ])
     elif menu_id == "EFFECT":
         def _add_fx(eid):
             def _cb():
@@ -3977,12 +4285,14 @@ def _parse_numeric_expr(text: str) -> float | None:
 def _read_target_value(scene, spec: dict) -> tuple[float, tuple | None]:
     """Read live scalar (and optional full vector tuple) for a scrub/edit spec."""
     ml = scene.motion_layers
+    attr = spec["prop_name"]
+    tk = spec.get("target_kind", "LAYER")
+    if tk == "SCENE":
+        return float(getattr(ml, attr, spec.get("orig_val", 0.0))), None
     li = spec.get("layer_index", -1)
     if not (0 <= li < len(ml.layers)):
         return float(spec.get("orig_val", 0.0)), None
     layer = ml.layers[li]
-    attr = spec["prop_name"]
-    tk = spec.get("target_kind", "LAYER")
     if tk == "EFFECT":
         ei = spec.get("effect_index", -1)
         if 0 <= ei < len(layer.effects):
@@ -4620,11 +4930,15 @@ def handle_studio_event(context, event, rx: float, ry: float, rects: StudioRects
 
 def apply_scrub_value(scene, drag: dict, val: float) -> None:
     ml = scene.motion_layers
+    attr = drag["prop_name"]
+    if drag.get("target_kind") == "SCENE":
+        if hasattr(ml, attr):
+            setattr(ml, attr, float(val))
+        return
     li = drag["layer_index"]
     if not (0 <= li < len(ml.layers)):
         return
     layer = ml.layers[li]
-    attr = drag["prop_name"]
 
     if drag["target_kind"] == "EFFECT":
         ei = drag["effect_index"]
@@ -4738,6 +5052,8 @@ def _dispatch_button(context, scene, w: dict, state: StudioUIState, ctrl_held: b
             "SHAPE": "Shape Tool (Q) — click Viewer to create Shape",
             "MASK": "Pen / Mask Tool (G) — click vertices to draw path (Enter/1st pt closes · Shift+Drag Ellipse · Ctrl+Drag Rect)",
             "TEXT": "Type Tool (Ctrl+T) — click Viewer to edit or create Text",
+            "BRUSH": "Brush / Paint Tool (B) — drag in Viewer to paint Grease Pencil strokes",
+            "ERASER": "Eraser Tool (Ctrl+B) — drag over Grease Pencil strokes to erase",
         }
         state.set_status(tool_tips.get(ml.active_tool, f"Tool: {ml.active_tool.title()}"))
     elif act == "SET_WORKSPACE":
@@ -5089,6 +5405,49 @@ def _dispatch_button(context, scene, w: dict, state: StudioUIState, ctrl_held: b
         layer.svg_use_color_override = not bool(getattr(layer, "svg_use_color_override", False))
         effects_engine.rebuild_layer_material(scene, layer)
         state.set_status(f"SVG Color Override: {'ON' if layer.svg_use_color_override else 'OFF'}")
+    elif act == "GP_TOGGLE_WRITE_ON_MODE":
+        from . import gp_paint
+        layer = ml.layers[w["layer_index"]]
+        cur = str(getattr(layer, "gp_write_on_mode", "SEQUENTIAL"))
+        layer.gp_write_on_mode = "SIMULTANEOUS" if cur == "SEQUENTIAL" else "SEQUENTIAL"
+        gp_paint.sync_gp_layer(scene, layer, update_mask=True)
+        state.set_status(f"Write-On Mode -> {layer.gp_write_on_mode.title()}")
+    elif act == "GP_ANIMATE_WRITE_ON":
+        from . import gp_paint
+        li = int(w["layer_index"])
+        fps = max(1, int(getattr(scene.render, "fps", 24)))
+        if gp_paint.animate_write_on(scene, li, duration_frames=fps * 2):
+            state.set_status("Animated Write-On (0% -> 100%) — press Space to preview!")
+    elif act == "GP_USE_AS_MASK":
+        from . import gp_paint
+        li = int(w["layer_index"])
+        inv = bool(w.get("inverted", False))
+        _ok, msg = gp_paint.setup_gp_as_mask_for_layer_below(scene, li, inverted=inv)
+        state.set_status(msg)
+    elif act == "GP_UNDO_STROKE":
+        from . import gp_paint
+        layer = ml.layers[w["layer_index"]]
+        if gp_paint.undo_last_stroke(scene, layer):
+            state.set_status(f"Undid last paint stroke on '{layer.name}'")
+        else:
+            state.set_status("No paint strokes to undo")
+    elif act == "GP_CLEAR_STROKES":
+        from . import gp_paint
+        layer = ml.layers[w["layer_index"]]
+        gp_paint.clear_strokes(scene, layer)
+        state.set_status(f"Cleared all paint strokes on '{layer.name}'")
+    elif act == "GP_NATIVE_DRAW":
+        bpy.ops.motion_layers.gp_enter_native_draw(sync_only=False)
+    elif act == "GP_SYNC_NATIVE":
+        bpy.ops.motion_layers.gp_enter_native_draw(sync_only=True)
+    elif act == "TOGGLE_EFFECT_MODE":
+        layer = ml.layers[w["layer_index"]]
+        e_idx = int(w["effect_index"])
+        if 0 <= e_idx < len(layer.effects):
+            eff = layer.effects[e_idx]
+            eff.mode = "LINEAR" if str(getattr(eff, "mode", "LINEAR")) == "RADIAL" else "RADIAL"
+            effects_engine.rebuild_layer_material(scene, layer)
+            state.set_status(f"{eff.name}: {'Radial Ramp' if eff.mode == 'RADIAL' else 'Linear Ramp'}")
     elif act == "RAM_PREVIEW":
         from . import ram_cache
         _ok, msg = ram_cache.toggle_ram_preview(context)

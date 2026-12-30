@@ -13,7 +13,7 @@ from .properties import DEFAULT_LABEL_BY_TYPE, begin_sync_guard, end_sync_guard
 
 COLLECTION_NAME = "MotionLayers"
 RIG_2D_NAME = "MotionLayers_2D_Rig"
-LAYER_Z_STEP = 0.003  # Prevents Z-fighting between stacked 2D layers
+LAYER_Z_STEP = 0.025  # Crisp hardware Z-depth separation between stacked 2D layers
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +355,12 @@ def _create_backing_object(scene: bpy.types.Scene, layer, coll: bpy.types.Collec
         coll.objects.link(obj)
         layer.object_ref = obj
 
+    elif ltype == "GREASE_PENCIL":
+        from . import gp_paint
+        obj = gp_paint.create_gp_object(scene, layer, coll)
+        layer.object_ref = obj
+        gp_paint.sync_gp_layer(scene, layer, update_mask=False)
+
     # Parent to 2D rig when in 2D mode
     if not layer.is_3d and layer.object_ref is not None:
         layer.object_ref.parent = rig_2d
@@ -668,6 +674,10 @@ def rebuild_layer_geometry(scene: bpy.types.Scene, layer) -> None:
         from . import effects_engine
         effects_engine.rebuild_layer_material(scene, layer)
 
+    elif ltype == "GREASE_PENCIL":
+        from . import gp_paint
+        gp_paint.sync_gp_layer(scene, layer, update_mask=True)
+
     elif ltype == "SOLID" and obj.type == "MESH":
         cam = get_comp_camera(scene)
         fw, fh = compute_frustum_dimensions(
@@ -713,9 +723,20 @@ def rebuild_layer_geometry(scene: bpy.types.Scene, layer) -> None:
 def sync_all_layer_depths(scene: bpy.types.Scene) -> None:
     """Update Z-stack offsets for all 2D layers so stack order matches compositing order."""
     ml = scene.motion_layers
+    rig_2d = get_or_create_2d_rig(scene) if len(ml.layers) > 0 else None
     for idx, layer in enumerate(ml.layers):
         if not layer.is_3d and layer.object_ref is not None and layer.parent_object is None:
+            if rig_2d is not None and layer.object_ref.parent != rig_2d:
+                layer.object_ref.parent = rig_2d
+                layer.object_ref.matrix_parent_inverse = Matrix.Identity(4)
             sync_layer_transform_to_object(scene, layer, stack_index=idx)
+    if not is_render_active():
+        try:
+            vl = getattr(bpy.context, "view_layer", None)
+            if vl is not None and hasattr(vl, "update"):
+                vl.update()
+        except Exception:
+            pass
 
 
 def sync_layer_transform_to_object(scene: bpy.types.Scene, layer, stack_index: int | None = None) -> None:
@@ -1028,8 +1049,23 @@ def duplicate_layer(scene: bpy.types.Scene, index: int):
         "svg_extrude": getattr(src, "svg_extrude", 0.0),
         "svg_bevel": getattr(src, "svg_bevel", 0.0),
         "svg_use_color_override": getattr(src, "svg_use_color_override", False),
+        "gp_strokes_json": getattr(src, "gp_strokes_json", ""),
+        "gp_write_on_start": getattr(src, "gp_write_on_start", 0.0),
+        "gp_write_on_end": getattr(src, "gp_write_on_end", 100.0),
+        "gp_write_on_offset": getattr(src, "gp_write_on_offset", 0.0),
+        "gp_write_on_mode": getattr(src, "gp_write_on_mode", "SEQUENTIAL"),
+        "gp_stroke_scale": getattr(src, "gp_stroke_scale", 1.0),
+        "gp_use_color_override": getattr(src, "gp_use_color_override", False),
+        "gp_mask_feather": getattr(src, "gp_mask_feather", 0.02),
     }
     dup = create_layer(scene, src.layer_type, name=f"{src.name} Copy", insert_at_top=False, **props)
+
+    if src.layer_type == "GREASE_PENCIL" and dup is not None:
+        from . import gp_paint
+        for _gk in ("gp_strokes_json", "gp_write_on_start", "gp_write_on_end", "gp_write_on_offset", "gp_write_on_mode", "gp_stroke_scale", "gp_use_color_override", "gp_mask_feather"):
+            if hasattr(src, _gk):
+                setattr(dup, _gk, getattr(src, _gk))
+        gp_paint.sync_gp_layer(scene, dup, update_mask=True)
 
     if src.layer_type == "SVG" and dup is not None and dup.object_ref is not None:
         from . import svg_importer
@@ -1054,8 +1090,8 @@ def duplicate_layer(scene: bpy.types.Scene, index: int):
             deff.uid = uuid.uuid4().hex[:8]
             for attr in (
                 "effect_type", "name", "enabled", "intensity", "radius", "amount",
-                "threshold", "angle", "scale", "speed", "softness", "offset_x",
-                "offset_y", "mix", "mode", "invert", "color_a", "color_b",
+                "threshold", "angle", "scale", "scale_y", "speed", "softness", "offset_x",
+                "offset_y", "end_x", "end_y", "mix", "mode", "invert", "color_a", "color_b",
                 "color_c", "color_d",
             ):
                 val = getattr(seff, attr)
@@ -1164,6 +1200,11 @@ def _eval_scene_at_frame(scene, frame: int, visited: set, is_rendering: bool = F
                 sc.bevel_factor_start = t0
                 sc.bevel_factor_end = t1
 
+        # Update animated Write-On & Track Matte mask on GREASE_PENCIL layers
+        if layer.layer_type == "GREASE_PENCIL":
+            from . import gp_paint
+            gp_paint.sync_gp_layer(scene, layer, update_mask=True)
+
         # Recursively evaluate nested Pre-Comp at its time-shifted local frame!
         if layer.layer_type == "PRECOMP" and layer.precomp_scene is not None:
             child_scene = layer.precomp_scene
@@ -1219,6 +1260,7 @@ def clear_all_runtime_caches() -> None:
         ("fx_extras", "_LAST_SIG"),
         ("effects_engine", "_LAST_COMP_SIG"),
         ("masks_engine", "_MASK_IMG_SIG"),
+        ("gp_paint", "_MASK_SIG_CACHE"),
         ("panel_layout", "_LAYOUT_CACHE"),
         ("project_folders", "_TREE_CACHE"),
         ("gpu_timeline", "_TIMELINE_EXPANDED_EFFECTS"),

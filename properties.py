@@ -30,6 +30,7 @@ LAYER_TYPE_ITEMS = [
     ("REFLECTIVE_FLOOR", "Reflective Floor", "Glossy reflective floor mirroring 3D layers standing on it", "MOD_MIRROR", 7),
     ("PRECOMP", "Pre-Comp", "Nested composition layer — double-click to step inside and edit", "OUTLINER_COLLECTION", 8),
     ("SVG", "Vector (SVG)", "Imported scalable vector graphic / logo with optional 3D extrude", "CURVE_BEZCURVE", 9),
+    ("GREASE_PENCIL", "Paint / GP", "After Effects-style Grease Pencil paint, Write-On animation & brush mask layer", "OUTLINER_OB_GREASEPENCIL", 10),
 ]
 
 BLEND_MODE_ITEMS = [
@@ -94,6 +95,7 @@ DEFAULT_LABEL_BY_TYPE = {
     "REFLECTIVE_FLOOR": "MINT",
     "PRECOMP": "YELLOW",
     "SVG": "MINT",
+    "GREASE_PENCIL": "ORANGE",
 }
 
 SHAPE_KIND_ITEMS = [
@@ -144,25 +146,43 @@ EFFECT_TYPE_ITEMS = [
     ("POSTERIZE", "Posterize", "Quantize tonal levels for graphic look", "Glow & Stylize"),
     ("THRESHOLD", "Threshold", "High-contrast black & white cutoff", "Glow & Stylize"),
     ("MOSAIC", "Mosaic / Pixelate", "Crisp retro pixel block quantization", "Glow & Stylize"),
-    # --- Generate (5) ---
+    ("CC_LIGHT_SWEEP", "CC Light Sweep", "Animated specular light bar sweeping across logos & text", "Glow & Stylize"),
+    ("ROUGHEN_EDGES", "Roughen Edges", "Organic hand-drawn / noisy edge erosion on alpha", "Glow & Stylize"),
+    ("FIND_EDGES", "Find Edges", "Highlight tonal contours & graphic line edges", "Glow & Stylize"),
+    # --- Generate (8) ---
     ("GRADIENT_RAMP", "Gradient Ramp", "2-color linear or radial gradient fill", "Generate"),
     ("FOUR_COLOR_GRADIENT", "4-Color Gradient", "Organic 4-corner mesh color gradient", "Generate"),
     ("FILL_COLOR", "Fill Color", "Solid color tint override preserving alpha", "Generate"),
-    ("CHECKER_GRID", "Grid / Tech Pattern", "Procedural HUD grid or checkerboard overlay", "Generate"),
+    ("CHECKER_GRID", "Grid", "Procedural grid overlay with color, size, and line width controls", "Generate"),
+    ("CHECKERBOARD", "Checkerboard", "Classic 2-color procedural checkerboard pattern", "Generate"),
+    ("CIRCLE_GEN", "Circle", "Procedural circle / radial spotlight generator", "Generate"),
+    ("FRACTAL_NOISE", "Fractal Noise", "Multi-octave animated FBM noise texture", "Generate"),
     ("NOISE_PLASMA", "Fractal Plasma", "Animated procedural noise & marble energy texture", "Generate"),
-    # --- Color Correction (7) ---
+    # --- Transition (4) ---
+    ("LINEAR_WIPE", "Linear Wipe", "Directional straight-edge transition wipe with feather", "Transition"),
+    ("RADIAL_WIPE", "Radial Wipe", "Clock / pie radial sweep transition with feather", "Transition"),
+    ("VENETIAN_BLINDS", "Venetian Blinds", "Animated slatted blinds transition wipe", "Transition"),
+    ("IRIS_WIPE", "Iris Wipe", "Circular expanding / contracting iris reveal", "Transition"),
+    # --- Color Correction (9) ---
     ("BRIGHT_CONTRAST", "Brightness & Contrast", "Adjust luminance and tonal contrast", "Color"),
     ("HUE_SATURATION", "Hue / Saturation", "Rotate hue, boost saturation, shift lightness", "Color"),
     ("EXPOSURE", "Exposure & Gamma", "Photographic stop exposure and gamma curve", "Color"),
     ("LEVELS", "Levels (Black / White)", "Remap black point, white point, and midtones", "Color"),
+    ("VIBRANCE", "Vibrance", "Smart saturation boost preserving skin tones", "Color"),
+    ("PHOTO_FILTER", "Photo Filter", "Warm / cool photographic lens tint filter", "Color"),
     ("TINT", "Tint (Duotone)", "Map darks and lights to two custom colors", "Color"),
     ("TRITONE", "Tritone", "Map shadows, midtones, and highlights to 3 colors", "Color"),
     ("INVERT", "Invert", "Invert RGB channels", "Color"),
-    # --- Distort & Glitch (4) ---
+    # --- Distort & Glitch (6) ---
     ("RGB_SPLIT", "RGB Split (Chromatic)", "Offset red/green/blue channels for lens or glitch look", "Distort"),
     ("GLITCH_DISPLACE", "Digital Glitch", "Animated horizontal block slicing & RGB shift", "Distort"),
     ("TURBULENT_DISPLACE", "Turbulent Displace", "Organic wave/noise UV distortion", "Distort"),
     ("WAVE_WARP", "Wave Warp", "Smooth sinusoidal liquid warp", "Distort"),
+    ("MIRROR", "Mirror", "Reflect image cleanly across a customizable axis", "Distort"),
+    ("TWIRL", "Twirl", "Spiral rotational UV vortex distortion", "Distort"),
+    # --- Keying & Matte (2) ---
+    ("EXTRACT_LUMA", "Extract (Luma Key)", "Key out dark or bright regions by luminance with softness", "Keying & Matte"),
+    ("SIMPLE_CHOKER", "Simple Choker", "Shrink or expand layer alpha edges cleanly", "Keying & Matte"),
     # --- Film & Finish (3) ---
     ("FILM_GRAIN", "Film Grain", "Animated organic analog cinema grain", "Film"),
     ("VIGNETTE", "Vignette", "Soft darkened lens border falloff", "Film"),
@@ -201,7 +221,8 @@ EFFECT_LABEL_MAP = {eid: label for eid, label, _desc, _cat in EFFECT_TYPE_ITEMS}
 # Generic base values shared by every effect (matches the PropertyGroup defaults below)
 EFFECT_BASE_DEFAULTS = {
     "intensity": 1.0, "radius": 0.02, "amount": 0.5, "threshold": 0.5, "angle": 0.0,
-    "scale": 5.0, "speed": 1.0, "softness": 0.5, "offset_x": 0.02, "offset_y": -0.02,
+    "scale": 5.0, "scale_y": 6.0, "speed": 1.0, "softness": 0.5, "offset_x": 0.02, "offset_y": -0.02,
+    "end_x": 0.5, "end_y": 0.0,
     "mix": 1.0, "mode": "LINEAR", "invert": False,
     "color_a": (0.12, 0.55, 1.0, 1.0), "color_b": (0.95, 0.20, 0.65, 1.0),
     "color_c": (1.0, 0.80, 0.15, 1.0), "color_d": (0.10, 0.90, 0.65, 1.0),
@@ -222,17 +243,34 @@ EFFECT_DEFAULTS = {
     "POSTERIZE": {"scale": 4.0},
     "THRESHOLD": {"threshold": 0.5},
     "MOSAIC": {"scale": 3.0},
-    "CHECKER_GRID": {"scale": 5.0},
+    "CC_LIGHT_SWEEP": {"offset_x": 0.5, "angle": -30.0, "radius": 0.12, "intensity": 1.4, "color_a": (1.0, 0.98, 0.92, 1.0)},
+    "ROUGHEN_EDGES": {"amount": 0.35, "scale": 8.0, "speed": 0.0, "softness": 0.2},
+    "FIND_EDGES": {"threshold": 0.25, "intensity": 1.5, "invert": False, "mix": 1.0},
+    "GRADIENT_RAMP": {"mode": "LINEAR", "offset_x": 0.5, "offset_y": 1.0, "end_x": 0.5, "end_y": 0.0},
+    "CHECKER_GRID": {"scale": 10.0, "scale_y": 6.0, "radius": 0.06, "color_a": (0.85, 0.92, 1.0, 1.0), "mix": 1.0},
+    "CHECKERBOARD": {"scale": 8.0, "color_a": (0.92, 0.92, 0.92, 1.0), "color_b": (0.14, 0.15, 0.18, 1.0)},
+    "CIRCLE_GEN": {"radius": 0.35, "softness": 0.04, "offset_x": 0.5, "offset_y": 0.5, "color_a": (1.0, 1.0, 1.0, 1.0)},
+    "FRACTAL_NOISE": {"scale": 4.5, "amount": 1.2, "offset_x": 0.0, "speed": 0.5, "mix": 1.0},
     "NOISE_PLASMA": {"scale": 3.0, "speed": 1.0, "amount": 0.5},
+    "LINEAR_WIPE": {"amount": 0.35, "angle": 0.0, "softness": 0.06},
+    "RADIAL_WIPE": {"amount": 0.35, "angle": 0.0, "softness": 0.04, "invert": False},
+    "VENETIAN_BLINDS": {"amount": 0.35, "angle": 0.0, "scale": 10.0, "softness": 0.08},
+    "IRIS_WIPE": {"amount": 0.35, "softness": 0.06, "invert": False},
     "BRIGHT_CONTRAST": {"offset_x": 0.1, "amount": 0.3},
     "HUE_SATURATION": {"angle": 60.0, "intensity": 1.25, "offset_x": 0.0},
     "EXPOSURE": {"amount": 0.5, "intensity": 1.0},
     "LEVELS": {"offset_x": 0.1, "intensity": 0.85},
+    "VIBRANCE": {"amount": 0.65, "intensity": 1.0, "mix": 1.0},
+    "PHOTO_FILTER": {"color_a": (1.0, 0.62, 0.25, 1.0), "amount": 0.35, "mix": 1.0},
     "TINT": {"color_a": (0.05, 0.05, 0.25, 1.0), "color_b": (1.0, 0.85, 0.55, 1.0)},
     "RGB_SPLIT": {"offset_x": 0.006, "offset_y": 0.0},
     "GLITCH_DISPLACE": {"amount": 0.6, "scale": 12.0, "speed": 4.0},
     "TURBULENT_DISPLACE": {"amount": 0.5, "scale": 3.0, "speed": 1.0},
     "WAVE_WARP": {"amount": 0.5, "scale": 2.0, "speed": 2.0},
+    "MIRROR": {"angle": 0.0, "offset_x": 0.5, "offset_y": 0.5},
+    "TWIRL": {"amount": 1.2, "radius": 0.45, "offset_x": 0.5, "offset_y": 0.5},
+    "EXTRACT_LUMA": {"threshold": 0.15, "softness": 0.12, "invert": False},
+    "SIMPLE_CHOKER": {"amount": 0.15, "softness": 0.05},
     "FILM_GRAIN": {"amount": 0.45, "scale": 1.8, "speed": 1.0},
     "VIGNETTE": {"intensity": 0.85, "softness": 0.5, "amount": 0.5},
     "SCANLINES": {"amount": 0.55, "scale": 4.0, "speed": 1.0},
@@ -573,6 +611,10 @@ class MotionEffectItem(PropertyGroup):
         name="Scale", default=5.0, min=0.01, max=200.0, soft_max=50.0,
         update=_on_effect_update,
     )
+    scale_y: FloatProperty(
+        name="Scale Y", default=6.0, min=0.01, max=200.0, soft_max=50.0,
+        update=_on_effect_update,
+    )
     speed: FloatProperty(
         name="Speed / Evolution", default=1.0, min=0.0, max=20.0,
         update=_on_effect_update,
@@ -582,11 +624,19 @@ class MotionEffectItem(PropertyGroup):
         update=_on_effect_update,
     )
     offset_x: FloatProperty(
-        name="Offset X", default=0.02, min=-1.0, max=1.0,
+        name="Offset / Start X", default=0.02, min=-2.0, max=2.0,
         update=_on_effect_update,
     )
     offset_y: FloatProperty(
-        name="Offset Y", default=-0.02, min=-1.0, max=1.0,
+        name="Offset / Start Y", default=-0.02, min=-2.0, max=2.0,
+        update=_on_effect_update,
+    )
+    end_x: FloatProperty(
+        name="End X", default=0.5, min=-2.0, max=2.0,
+        update=_on_effect_update,
+    )
+    end_y: FloatProperty(
+        name="End Y", default=0.0, min=-2.0, max=2.0,
         update=_on_effect_update,
     )
     mix: FloatProperty(
@@ -846,6 +896,54 @@ class MotionLayerItem(PropertyGroup):
     svg_bevel: FloatProperty(name="Bevel", description="Bevel depth for 3D vector logos", default=0.0, min=0.0, max=0.2, update=_on_layer_content_update)
     svg_use_color_override: BoolProperty(name="Override Color", description="Tint the entire vector logo with Solid Color instead of original SVG colors", default=False, update=_on_layer_material_update)
 
+    # --- GREASE PENCIL / PAINT & WRITE-ON Properties ---
+    gp_strokes_json: StringProperty(name="Paint Strokes Data", default="")
+    gp_write_on_start: FloatProperty(
+        name="Write-On Start %",
+        description="Start percentage for After Effects-style Write-On stroke reveal",
+        default=0.0, min=0.0, max=100.0, subtype="PERCENTAGE",
+        update=_on_layer_content_update,
+    )
+    gp_write_on_end: FloatProperty(
+        name="Write-On End %",
+        description="End percentage for After Effects-style Write-On stroke reveal (keyframe 0% -> 100%)",
+        default=100.0, min=0.0, max=100.0, subtype="PERCENTAGE",
+        update=_on_layer_content_update,
+    )
+    gp_write_on_offset: FloatProperty(
+        name="Write-On Offset %",
+        description="Phase offset along the paint stroke path",
+        default=0.0, min=0.0, max=100.0, subtype="PERCENTAGE",
+        update=_on_layer_content_update,
+    )
+    gp_write_on_mode: EnumProperty(
+        name="Write-On Mode",
+        items=[
+            ("SEQUENTIAL", "Sequential", "Reveal strokes one after another in the order painted"),
+            ("SIMULTANEOUS", "Simultaneous", "Reveal all strokes at the same time"),
+        ],
+        default="SEQUENTIAL",
+        update=_on_layer_content_update,
+    )
+    gp_stroke_scale: FloatProperty(
+        name="Stroke Width Scale",
+        description="Global thickness multiplier for all strokes on this Paint layer",
+        default=1.0, min=0.1, max=5.0,
+        update=_on_layer_content_update,
+    )
+    gp_use_color_override: BoolProperty(
+        name="Override Stroke Color",
+        description="Tint all paint strokes with this layer's Color swatch",
+        default=False,
+        update=_on_layer_material_update,
+    )
+    gp_mask_feather: FloatProperty(
+        name="Mask Feather",
+        description="Soft edge feathering when this Grease Pencil layer is used as a Track Matte / Mask",
+        default=0.02, min=0.0, max=0.5,
+        update=_on_layer_content_update,
+    )
+
     # --- REFLECTIVE FLOOR Properties ---
     floor_size: FloatProperty(name="Floor Size", default=24.0, min=1.0, max=200.0, update=_on_layer_content_update)
     floor_color: FloatVectorProperty(
@@ -878,6 +976,7 @@ class MotionLayerItem(PropertyGroup):
     show_effects: BoolProperty(name="Show Effects", default=False)
     show_masks: BoolProperty(name="Show Masks (M)", default=False)
     show_trim: BoolProperty(name="Show Trim", default=False)
+    show_write_on: BoolProperty(name="Show Write-On", default=False)
     show_animated_only: BoolProperty(name="Show Animated Only (U)", default=False)
 
 
@@ -959,8 +1058,36 @@ class MotionStudioSceneSettings(PropertyGroup):
             ("SHAPE", "Shape (Q)", "Create vector Shape layers"),
             ("MASK", "Mask / Pen (G)", "Draw and edit animated layer masks directly in the Viewer"),
             ("TEXT", "Type (Ctrl+T)", "Create or edit live Text layers"),
+            ("BRUSH", "Brush / Paint (B)", "Paint Grease Pencil strokes & Write-On animations in the Viewer"),
+            ("ERASER", "Eraser (Ctrl+B)", "Erase Grease Pencil paint strokes in the Viewer"),
         ],
         default="SELECT",
+    )
+
+    # Global After Effects Paint / Grease Pencil Brush Settings
+    gp_brush_size: FloatProperty(
+        name="Brush Size",
+        description="Brush radius in composition units for Grease Pencil painting",
+        default=0.10, min=0.01, max=2.0,
+    )
+    gp_eraser_size: FloatProperty(
+        name="Eraser Size",
+        description="Eraser radius in composition units",
+        default=0.28, min=0.02, max=3.0,
+    )
+    gp_brush_color: FloatVectorProperty(
+        name="Brush Color", subtype="COLOR", size=4,
+        default=(1.0, 0.35, 0.20, 1.0), min=0.0, max=1.0,
+    )
+    gp_brush_opacity: FloatProperty(
+        name="Brush Opacity",
+        description="Paint stroke opacity (0-100%)",
+        default=100.0, min=1.0, max=100.0, subtype="PERCENTAGE",
+    )
+    gp_brush_smoothing: IntProperty(
+        name="Brush Smoothing",
+        description="Stroke smoothing iterations",
+        default=2, min=0, max=6,
     )
     active_workspace: EnumProperty(
         name="AE Workspace",

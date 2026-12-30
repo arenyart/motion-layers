@@ -598,14 +598,40 @@ def draw_viewer_hud(context, region, rv3d, rects: ae_studio_ui.StudioRects, ui_s
         draw_rounded_rect_outline(bx, by, bw, 18.0, 4.0, zcol)
         draw_text(bx + 7.0, by + 4.0, lbl, size=9, color=(0.94, 0.97, 1.0, 1.0))
 
+    # 3b. Grease Pencil Paint live stroke preview & Brush / Eraser cursor ring!
+    if _GP_PAINT_STATE.get("active") and len(_GP_PAINT_STATE.get("points_screen") or []) >= 2:
+        pts_s = _GP_PAINT_STATE["points_screen"]
+        pcol = _GP_PAINT_STATE.get("color", (1.0, 0.35, 0.20, 0.95))
+        for i in range(len(pts_s) - 1):
+            draw_line(pts_s[i][0], pts_s[i][1], pts_s[i + 1][0], pts_s[i + 1][1], pcol)
+    if ui_state is not None and ml.active_tool in ("BRUSH", "ERASER") and ui_state.floating_menu is None:
+        hx, hy = float(ui_state.hover_x), float(ui_state.hover_y)
+        vx, vy, vw, vh = rects.viewer
+        if vx <= hx <= vx + vw and vy <= hy <= vy + vh:
+            is_er = (ml.active_tool == "ERASER")
+            world_r = float(getattr(ml, "gp_eraser_size", 0.28) if is_er else getattr(ml, "gp_brush_size", 0.10))
+            px_scale = (quad[0][1] - quad[3][1]) / 10.0 if quad is not None else 40.0
+            ring_r = max(5.0, min(140.0, abs(world_r * px_scale)))
+            if is_er:
+                ring_col = (1.0, 0.38, 0.36, 0.92)
+            else:
+                bc = getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0))
+                ring_col = (float(bc[0]), float(bc[1]), float(bc[2]), 0.92)
+            draw_circle_outline(hx, hy, ring_r, ring_col, segments=24)
+            draw_circle_outline(hx, hy, ring_r + 1.0, (0.04, 0.05, 0.07, 0.72), segments=24)
+
     gpu.state.blend_set("NONE")
 
 
 _PEN_DRAW_STATE = {}
+_GP_PAINT_STATE = {"active": False, "points_screen": [], "points_local": [], "color": (1.0, 0.35, 0.20, 1.0)}
 
 
 def clear_pen_draw_state() -> None:
     _PEN_DRAW_STATE.clear()
+    _GP_PAINT_STATE["active"] = False
+    _GP_PAINT_STATE["points_screen"] = []
+    _GP_PAINT_STATE["points_local"] = []
     _SCRUB_ZOOM_HUD["active"] = False
 
 
@@ -722,8 +748,29 @@ def _draw_layer_masks_overlay(scene, layer, bbox, quad) -> None:
 
 
 
+def _screen_to_gp_local(scene, layer, region, rv3d, rx: float, ry: float, rects) -> tuple[float, float]:
+    """Convert logical screen coordinates into a GREASE_PENCIL layer's 2D local space."""
+    wx, wy = _screen_to_new_layer_2d_pos(scene, region, rv3d, rx, ry, rects)
+    pos = getattr(layer, "position", (0.0, 0.0, 0.0))
+    scl = getattr(layer, "scale", (100.0, 100.0, 100.0))
+    rot_z = math.radians(float(getattr(layer, "rotation_z", 0.0)))
+    dx = wx - float(pos[0])
+    dy = wy - float(pos[1])
+    c = math.cos(-rot_z)
+    s = math.sin(-rot_z)
+    rx1 = dx * c - dy * s
+    ry1 = dx * s + dy * c
+    sx = float(scl[0]) / 100.0
+    sy = float(scl[1]) / 100.0
+    if abs(sx) < 1e-4:
+        sx = 1.0
+    if abs(sy) < 1e-4:
+        sy = 1.0
+    return (rx1 / sx, ry1 / sy)
+
+
 def handle_viewer_event(context, event, rx: float, ry: float, region, rv3d, rects: ae_studio_ui.StudioRects, viewer_state: dict, ui_state: ae_studio_ui.StudioUIState) -> bool:
-    """Handle direct manipulation in the Viewer: zoom/pan, pick any layer, 1:1 move, 8-handle scale, rotate, Type/Shape create, double-click live text edit."""
+    """Handle direct manipulation in the Viewer: zoom/pan, pick any layer, 1:1 move, 8-handle scale, rotate, Type/Shape/Brush/Eraser, double-click live text edit."""
     if getattr(event, "type", "").startswith("TIMER"):
         return False
     scene = context.scene
@@ -734,6 +781,52 @@ def handle_viewer_event(context, event, rx: float, ry: float, region, rv3d, rect
     # Continue active drag even if cursor leaves viewer bounds
     mode = viewer_state.get("mode")
     layer = layer_manager.get_active_layer(scene)
+    if mode == "GP_BRUSH":
+        from . import gp_paint
+        if layer is None or layer.layer_type != "GREASE_PENCIL":
+            _GP_PAINT_STATE["active"] = False
+            viewer_state.clear()
+            return False
+        if event.type == "MOUSEMOVE":
+            lx, ly = _screen_to_gp_local(scene, layer, region, rv3d, rx, ry, rects)
+            _GP_PAINT_STATE["points_screen"].append((rx, ry))
+            _GP_PAINT_STATE["points_local"].append((lx, ly))
+            return True
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            pts_l = list(_GP_PAINT_STATE.get("points_local") or [])
+            _GP_PAINT_STATE["active"] = False
+            _GP_PAINT_STATE["points_screen"] = []
+            _GP_PAINT_STATE["points_local"] = []
+            viewer_state.clear()
+            if pts_l:
+                br_r = float(getattr(ml, "gp_brush_size", 0.10))
+                br_c = tuple(getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0)))
+                br_op = float(getattr(ml, "gp_brush_opacity", 100.0)) / 100.0
+                br_sm = int(getattr(ml, "gp_brush_smoothing", 2))
+                gp_paint.append_stroke(scene, layer, pts_l, radius=br_r, color=br_c, opacity=br_op, smoothing=br_sm)
+                if ui_state is not None:
+                    cnt = len(gp_paint.load_strokes(layer))
+                    ui_state.set_status(f"Painted stroke #{cnt} on '{layer.name}' — animate Write-On or Use as Mask in Properties")
+            return True
+        return True
+
+    if mode == "GP_ERASER":
+        from . import gp_paint
+        if layer is None or layer.layer_type != "GREASE_PENCIL":
+            viewer_state.clear()
+            return False
+        if event.type == "MOUSEMOVE":
+            lx, ly = _screen_to_gp_local(scene, layer, region, rv3d, rx, ry, rects)
+            er_r = float(getattr(ml, "gp_eraser_size", 0.28))
+            gp_paint.erase_at_local(scene, layer, lx, ly, erase_radius=er_r)
+            return True
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            viewer_state.clear()
+            if ui_state is not None:
+                ui_state.set_status(f"Erased strokes on '{layer.name}'")
+            return True
+        return True
+
     if mode == "PEN_DRAW":
         from . import masks_engine
 
@@ -1168,6 +1261,40 @@ def handle_viewer_event(context, event, rx: float, ry: float, region, rv3d, rect
             layer_manager.sync_layer_transform_to_object(scene, new_s)
             ml.active_tool = "SELECT"
             ui_state.set_status(f"Created Shape '{new_s.name}'")
+            return True
+
+        # Brush / Paint Tool (B): freehand Grease Pencil stroke directly in the Comp Viewer!
+        if ml.active_tool == "BRUSH":
+            if layer is None or layer.layer_type != "GREASE_PENCIL":
+                layer = layer_manager.create_layer(scene, "GREASE_PENCIL", name="Paint Layer")
+            if layer.locked:
+                if ui_state is not None:
+                    ui_state.set_status(f"Layer '{layer.name}' is locked")
+                return True
+            lx, ly = _screen_to_gp_local(scene, layer, region, rv3d, rx, ry, rects)
+            bc = getattr(ml, "gp_brush_color", (1.0, 0.35, 0.20, 1.0))
+            _GP_PAINT_STATE["active"] = True
+            _GP_PAINT_STATE["points_screen"] = [(rx, ry)]
+            _GP_PAINT_STATE["points_local"] = [(lx, ly)]
+            _GP_PAINT_STATE["color"] = (float(bc[0]), float(bc[1]), float(bc[2]), 0.95)
+            viewer_state.update({"mode": "GP_BRUSH"})
+            return True
+
+        # Eraser Tool (Ctrl+B): erase Grease Pencil strokes live!
+        if ml.active_tool == "ERASER":
+            from . import gp_paint
+            if layer is None or layer.layer_type != "GREASE_PENCIL":
+                if ui_state is not None:
+                    ui_state.set_status("Select a Paint / Grease Pencil layer to erase strokes")
+                return True
+            if layer.locked:
+                if ui_state is not None:
+                    ui_state.set_status(f"Layer '{layer.name}' is locked")
+                return True
+            lx, ly = _screen_to_gp_local(scene, layer, region, rv3d, rx, ry, rects)
+            er_r = float(getattr(ml, "gp_eraser_size", 0.28))
+            gp_paint.erase_at_local(scene, layer, lx, ly, erase_radius=er_r)
+            viewer_state.update({"mode": "GP_ERASER"})
             return True
 
         # 0. Active layer's Mask handles (always prioritized so vertices/corners grab cleanly!)

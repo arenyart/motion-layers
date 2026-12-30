@@ -361,6 +361,62 @@ def smart_toggle_playback(context=None) -> bool:
     return toggle_playback(context)
 
 
+_LAST_STUDIO_CURSOR: str | None = None
+
+
+def _sync_studio_cursor(win, ml, rects, rx: float, ry: float, in_viewport: bool, force: bool = False) -> None:
+    """Sync Blender's window cursor to the active Motion Studio tool (always DEFAULT over UI panels)."""
+    global _LAST_STUDIO_CURSOR
+    if win is None or not hasattr(win, "cursor_modal_set"):
+        return
+    want = "DEFAULT"
+    if in_viewport and rects is not None and _UI_STATE.floating_menu is None:
+        vx, vy, vw, vh = rects.viewer
+        in_viewer = (vx <= rx <= vx + vw) and (vy <= ry <= vy + vh)
+        if in_viewer:
+            tool = str(getattr(ml, "active_tool", "SELECT"))
+            if tool == "HAND":
+                want = "HAND"
+            elif tool in ("SHAPE", "MASK", "BRUSH", "ERASER"):
+                want = "CROSSHAIR"
+            elif tool == "TEXT":
+                want = "TEXT"
+            else:
+                want = "DEFAULT"
+    if force or want != _LAST_STUDIO_CURSOR:
+        try:
+            if want == "DEFAULT":
+                if hasattr(win, "cursor_modal_restore"):
+                    win.cursor_modal_restore()
+                if hasattr(win, "cursor_set"):
+                    win.cursor_set("DEFAULT")
+                win.cursor_modal_set("DEFAULT")
+            else:
+                win.cursor_modal_set(want)
+            _LAST_STUDIO_CURSOR = want
+        except Exception:
+            try:
+                win.cursor_modal_set("DEFAULT")
+                _LAST_STUDIO_CURSOR = "DEFAULT"
+            except Exception:
+                pass
+
+
+def _restore_studio_cursor(context=None) -> None:
+    """Restore Blender's default window cursor when exiting Motion Studio modal."""
+    global _LAST_STUDIO_CURSOR
+    win = _get_active_window(context)
+    if win is not None:
+        try:
+            if hasattr(win, "cursor_modal_restore"):
+                win.cursor_modal_restore()
+            if hasattr(win, "cursor_set"):
+                win.cursor_set("DEFAULT")
+        except Exception:
+            pass
+    _LAST_STUDIO_CURSOR = None
+
+
 class ML_OT_studio_modal(Operator):
     """Interactive background controller for the full After Effects Motion Studio interface"""
     bl_idname = "motion_layers.studio_modal"
@@ -457,6 +513,7 @@ class ML_OT_studio_modal(Operator):
         # Let clicks on Blender's Top Bar (File, Edit, Blender | Motion Studio tabs!) pass right through!
         if not in_viewport and not has_active_interaction:
             if event.type == "MOUSEMOVE":
+                _sync_studio_cursor(win, ml, None, rx, ry, False)
                 _UI_STATE.hover_x = -1
                 _UI_STATE.hover_y = -1
                 v3d_area.tag_redraw()
@@ -467,6 +524,7 @@ class ML_OT_studio_modal(Operator):
         if event.type == "MOUSEMOVE":
             _UI_STATE.hover_x = rx
             _UI_STATE.hover_y = ry
+            _sync_studio_cursor(win, ml, rects, rx, ry, in_viewport)
 
         was_tl_drag = bool(_TIMELINE_DRAG_STATE)
         was_vw_drag = bool(_VIEWER_DRAG_STATE)
@@ -490,6 +548,7 @@ class ML_OT_studio_modal(Operator):
                 layer_manager.push_undo_step(msg_for_undo)
             elif drag_ended or edit_ended or menu_executed:
                 layer_manager.push_undo_step("Motion Studio Edit")
+            _sync_studio_cursor(win, ml, rects, rx, ry, in_viewport, force=True)
             v3d_area.tag_redraw()
             return {"RUNNING_MODAL"}
 
@@ -538,7 +597,7 @@ class ML_OT_studio_modal(Operator):
         if event.type == "MOUSEMOVE":
             now_t = time.monotonic()
             last_t = getattr(self, "_last_hover_redraw", 0.0)
-            pen_active = bool(getattr(gpu_viewer, "_PEN_DRAW_STATE", {}).get("active", False))
+            pen_active = bool(getattr(gpu_viewer, "_PEN_DRAW_STATE", {}).get("active", False)) or (ml.active_tool in ("BRUSH", "ERASER"))
             hov_w = None
             for w in reversed(_UI_STATE.widgets):
                 wr = w["rect"]
@@ -565,6 +624,7 @@ class ML_OT_studio_modal(Operator):
         _MODAL_RUNNING = True
         clear_transient_ui_state()
         enable_draw_handler()
+        _restore_studio_cursor(context)
         context.window_manager.modal_handler_add(self)
         _tag_redraw_all()
         return {"RUNNING_MODAL"}
@@ -573,6 +633,7 @@ class ML_OT_studio_modal(Operator):
         global _MODAL_RUNNING
         _MODAL_RUNNING = False
         clear_transient_ui_state()
+        _restore_studio_cursor(context)
         disable_draw_handler()
         _tag_redraw_all()
 
@@ -612,6 +673,10 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
         if etype == "T":
             ml.active_tool = "TEXT"
             _UI_STATE.set_status("Type Tool (Ctrl+T) — click in Viewer to edit or create Text")
+            return True
+        if etype == "B":
+            ml.active_tool = "ERASER"
+            _UI_STATE.set_status("Eraser Tool (Ctrl+B) — drag over Grease Pencil strokes to erase")
             return True
         if etype == "LEFT_BRACKET":
             # Move active layer DOWN one slot in the stack (exact AE Ctrl+[)
@@ -759,6 +824,10 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             ml.active_tool = "MASK"
             _UI_STATE.set_status("Pen Tool (G) — click to place path points (Shift+Drag: Ellipse, Ctrl+Drag: Rect)")
             return True
+        if etype == "B":
+            ml.active_tool = "BRUSH"
+            _UI_STATE.set_status("Brush / Paint Tool (B) — drag in Viewer to paint Grease Pencil strokes")
+            return True
         if etype in ("P", "S", "R", "T", "A", "M", "E", "F", "U"):
             bpy.ops.motion_layers.reveal_property(prop_key=etype, additive=False)
             return True
@@ -852,7 +921,7 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
                 f = ram_cache.stop_ram_playback(sync_scene_frame=True)
                 _UI_STATE.set_status(f"RAM Preview stopped at F{f}")
                 return True
-            if gpu_timeline.get_selected_keyframes() or gpu_timeline.get_selected_timeline_item():
+            if gpu_timeline.get_selected_keyframes() or gpu_timeline.get_selected_layers() or gpu_timeline.get_selected_timeline_item():
                 gpu_timeline.clear_timeline_selection()
                 _UI_STATE.set_status("Cleared selection")
                 return True
@@ -881,7 +950,7 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
             scene.frame_set(scene.frame_end)
             return True
         if etype in ("DEL", "BACK_SPACE", "X"):
-            # Universal Delete: 1) Selected Keyframe(s), 2) Selected Mask, 3) Selected Effect, 4) Active Layer, 5) Selected Project Folder
+            # Universal Delete: 1) Selected Keyframe(s), 2) Selected Mask, 3) Selected Effect, 4) Multi-Selected or Active Layer, 5) Selected Project Folder
             if gpu_timeline.get_selected_keyframes():
                 n_del = gpu_timeline.delete_selected_keyframes(scene)
                 if n_del > 0:
@@ -910,6 +979,16 @@ def _handle_ae_keyboard(context, scene, event) -> bool:
                     effects_engine.sync_adjustment_compositor(scene)
                     gpu_timeline.clear_timeline_selection()
                     _UI_STATE.set_status(f"Deleted effect '{ename}'")
+                    return True
+            sel_layers = sorted(gpu_timeline.get_selected_layers(), reverse=True)
+            if len(sel_layers) > 1:
+                cnt = 0
+                for li in sel_layers:
+                    if 0 <= li < len(ml.layers) and layer_manager.delete_layer(scene, li):
+                        cnt += 1
+                gpu_timeline.clear_timeline_selection()
+                if cnt > 0:
+                    _UI_STATE.set_status(f"Deleted {cnt} layers")
                     return True
             if 0 <= ml.active_layer_index < len(ml.layers):
                 lname = ml.layers[ml.active_layer_index].name
@@ -1403,6 +1482,30 @@ class ML_MT_effect_film(Menu):
         _draw_effect_category(self.layout, "Film")
 
 
+class ML_MT_effect_transition(Menu):
+    bl_idname = "ML_MT_effect_transition"
+    bl_label = "Transition"
+
+    def draw(self, context):
+        _draw_effect_category(self.layout, "Transition")
+
+
+class ML_MT_effect_keying(Menu):
+    bl_idname = "ML_MT_effect_keying"
+    bl_label = "Keying & Matte"
+
+    def draw(self, context):
+        _draw_effect_category(self.layout, "Keying & Matte")
+
+
+class ML_MT_effect_compositor(Menu):
+    bl_idname = "ML_MT_effect_compositor"
+    bl_label = "Compositor (GPU)"
+
+    def draw(self, context):
+        _draw_effect_category(self.layout, "Compositor (GPU)")
+
+
 class ML_MT_effect(Menu):
     bl_idname = "ML_MT_effect"
     bl_label = "Effect"
@@ -1412,9 +1515,13 @@ class ML_MT_effect(Menu):
         layout.menu("ML_MT_effect_blur", text="Blur & Sharpen", icon="MOD_SMOOTH")
         layout.menu("ML_MT_effect_glow", text="Glow & Stylize", icon="LIGHT_SUN")
         layout.menu("ML_MT_effect_generate", text="Generate", icon="TEXTURE")
+        layout.menu("ML_MT_effect_transition", text="Transition", icon="MOD_BUILD")
         layout.menu("ML_MT_effect_color", text="Color Correction", icon="COLOR")
         layout.menu("ML_MT_effect_distort", text="Distort & Glitch", icon="MOD_WAVE")
+        layout.menu("ML_MT_effect_keying", text="Keying & Matte", icon="MOD_MASK")
         layout.menu("ML_MT_effect_film", text="Film & Finish", icon="CAMERA_DATA")
+        layout.separator()
+        layout.menu("ML_MT_effect_compositor", text="Compositor (GPU)", icon="NODE_COMPOSITING")
 
 
 class ML_MT_animation_presets(Menu):
@@ -1639,6 +1746,9 @@ CLASSES = (
     ML_MT_effect_color,
     ML_MT_effect_distort,
     ML_MT_effect_film,
+    ML_MT_effect_transition,
+    ML_MT_effect_keying,
+    ML_MT_effect_compositor,
     ML_MT_effect,
     ML_MT_animation_presets,
     ML_MT_animation,

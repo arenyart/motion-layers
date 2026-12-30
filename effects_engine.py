@@ -60,6 +60,9 @@ def _math_node(nodes, links, op: str, a=None, b=None, clamp: bool = False):
     return node, node.outputs[0]
 
 
+_SCALAR_VEC_MATH_OPS = frozenset({"LENGTH", "DISTANCE", "DOT_PRODUCT"})
+
+
 def _vec_math_node(nodes, links, op: str, a=None, b=None, scale: float | None = None):
     node = nodes.new("ShaderNodeVectorMath")
     node.operation = op
@@ -72,7 +75,15 @@ def _vec_math_node(nodes, links, op: str, a=None, b=None, scale: float | None = 
     elif b is not None:
         links.new(b, node.inputs[1])
     if scale is not None and "Scale" in node.inputs:
-        node.inputs["Scale"].default_value = float(scale)
+        if isinstance(scale, (int, float)):
+            node.inputs["Scale"].default_value = float(scale)
+        else:
+            links.new(scale, node.inputs["Scale"])
+    if op in _SCALAR_VEC_MATH_OPS:
+        out_sock = node.outputs["Value"] if "Value" in node.outputs else (
+            node.outputs[1] if len(node.outputs) > 1 else node.outputs[0]
+        )
+        return node, out_sock
     return node, node.outputs[0]
 
 
@@ -147,6 +158,52 @@ def _apply_uv_effects(nodes, links, uv_out, time_out, effects):
             comb = nodes.new("ShaderNodeCombineXYZ")
             links.new(new_x, comb.inputs["X"])
             links.new(sep.outputs["Y"], comb.inputs["Y"])
+            cur_uv = comb.outputs["Vector"]
+
+        elif etype == "MIRROR":
+            # Reflect UV across an arbitrary axis passing through (offset_x, offset_y) at angle
+            rad = math.radians(float(eff.angle))
+            nx, ny = math.cos(rad), math.sin(rad)
+            cx_v = max(0.0, min(1.0, float(eff.offset_x)))
+            cy_v = max(0.0, min(1.0, float(eff.offset_y)))
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", cur_uv, (cx_v, cy_v, 0.0))
+            _, d_signed = _vec_math_node(nodes, links, "DOT_PRODUCT", rel, (nx, ny, 0.0))
+            # Mirror negative half onto positive half (or vice versa when invert=True)
+            _, d_neg = _math_node(nodes, links, "MINIMUM" if not eff.invert else "MAXIMUM", d_signed, 0.0)
+            _, two_d = _math_node(nodes, links, "MULTIPLY", d_neg, -2.0)
+            _, shift = _vec_math_node(nodes, links, "SCALE", (nx, ny, 0.0), scale=two_d)
+            _, cur_uv = _vec_math_node(nodes, links, "ADD", cur_uv, shift)
+
+        elif etype == "TWIRL":
+            # Spiral rotational UV vortex around (offset_x, offset_y)
+            cx_v = max(0.0, min(1.0, float(eff.offset_x)))
+            cy_v = max(0.0, min(1.0, float(eff.offset_y)))
+            rad_max = max(0.05, float(eff.radius))
+            twirl_ang = float(eff.amount) * math.pi * (-1.0 if eff.invert else 1.0)
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", cur_uv, (cx_v, cy_v, 0.0))
+            _, dist = _vec_math_node(nodes, links, "LENGTH", rel)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = 0.0
+            mr.inputs["From Max"].default_value = rad_max
+            mr.inputs["To Min"].default_value = twirl_ang
+            mr.inputs["To Max"].default_value = 0.0
+            links.new(dist, mr.inputs["Value"])
+            _, cs = _math_node(nodes, links, "COSINE", mr.outputs["Result"])
+            _, sn = _math_node(nodes, links, "SINE", mr.outputs["Result"])
+            sep = nodes.new("ShaderNodeSeparateXYZ")
+            links.new(rel, sep.inputs["Vector"])
+            _, x_c = _math_node(nodes, links, "MULTIPLY", sep.outputs["X"], cs)
+            _, y_s = _math_node(nodes, links, "MULTIPLY", sep.outputs["Y"], sn)
+            _, rx = _math_node(nodes, links, "SUBTRACT", x_c, y_s)
+            _, x_s = _math_node(nodes, links, "MULTIPLY", sep.outputs["X"], sn)
+            _, y_c = _math_node(nodes, links, "MULTIPLY", sep.outputs["Y"], cs)
+            _, ry = _math_node(nodes, links, "ADD", x_s, y_c)
+            _, fx = _math_node(nodes, links, "ADD", rx, cx_v)
+            _, fy = _math_node(nodes, links, "ADD", ry, cy_v)
+            comb = nodes.new("ShaderNodeCombineXYZ")
+            links.new(fx, comb.inputs["X"])
+            links.new(fy, comb.inputs["Y"])
             cur_uv = comb.outputs["Vector"]
 
     return cur_uv
@@ -435,23 +492,25 @@ def _apply_shader_effects(
 
         # --- Generate Effects ---
         elif etype == "GRADIENT_RAMP":
-            grad = nodes.new("ShaderNodeTexGradient")
-            grad.gradient_type = "SPHERICAL" if eff.mode == "RADIAL" else "LINEAR"
+            sx = float(eff.offset_x)
+            sy = float(eff.offset_y)
+            ex = float(getattr(eff, "end_x", 0.5))
+            ey = float(getattr(eff, "end_y", 0.0))
+            dx = ex - sx
+            dy = ey - sy
+            # Project onto pure 2D XY plane (z = 0) so Generated coords on Curves/Text/SVG never add Z-distance bias
+            _, uv2d = _vec_math_node(nodes, links, "MULTIPLY", uv_out, (1.0, 1.0, 0.0))
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv2d, (sx, sy, 0.0))
             if eff.mode == "RADIAL":
-                _, centered = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
-                _, scaled_uv = _vec_math_node(nodes, links, "SCALE", centered, scale=2.0)
-                links.new(scaled_uv, grad.inputs["Vector"])
-                # Invert SPHERICAL so color_a (Start) is at the center and color_b (End) is at the edge
-                _, grad_fac = _math_node(nodes, links, "SUBTRACT", 1.0, grad.outputs["Fac"], clamp=True)
+                # Radial Ramp: Start point = center (color_a), End point = outer radius (color_b)
+                r_end = max(1e-4, math.hypot(dx, dy))
+                _, dist = _vec_math_node(nodes, links, "LENGTH", rel)
+                _, grad_fac = _math_node(nodes, links, "DIVIDE", dist, r_end, clamp=True)
             else:
-                # Rotate cleanly around UV center (0.5, 0.5) so 90°/180°/270° never clip out of bounds!
-                _, centered = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
-                mapping = nodes.new("ShaderNodeMapping")
-                mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(float(eff.angle)))
-                links.new(centered, mapping.inputs["Vector"])
-                _, recentered = _vec_math_node(nodes, links, "ADD", mapping.outputs["Vector"], (0.5, 0.5, 0.0))
-                links.new(recentered, grad.inputs["Vector"])
-                grad_fac = grad.outputs["Fac"]
+                # Linear Ramp: exact projection onto (End - Start)
+                len_sq = max(1e-5, dx * dx + dy * dy)
+                _, proj = _vec_math_node(nodes, links, "DOT_PRODUCT", rel, (dx / len_sq, dy / len_sq, 0.0))
+                _, grad_fac = _math_node(nodes, links, "ADD", proj, 0.0, clamp=True)
             ramp = nodes.new("ShaderNodeValToRGB")
             ramp.color_ramp.elements[0].color = tuple(eff.color_a)
             ramp.color_ramp.elements[1].color = tuple(eff.color_b)
@@ -470,12 +529,31 @@ def _apply_shader_effects(
             _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", mix_fac, cur_col, tuple(eff.color_a))
 
         elif etype == "CHECKER_GRID":
-            chk = nodes.new("ShaderNodeTexChecker")
-            chk.inputs["Scale"].default_value = max(1.0, eff.scale * 2.0)
-            chk.inputs["Color1"].default_value = tuple(eff.color_a)
-            chk.inputs["Color2"].default_value = tuple(eff.color_b)
-            links.new(uv_out, chk.inputs["Vector"])
-            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", mix_fac, cur_col, chk.outputs["Color"])
+            # True After Effects-style procedural Grid lines with independent X/Y grid scale & line width
+            grid_x = max(1.0, float(eff.scale))
+            grid_y = max(1.0, float(getattr(eff, "scale_y", grid_x / max(0.1, aspect))))
+            half_w = max(0.002, min(0.501, float(eff.radius) * 0.5))
+            feather = min(0.006, half_w * 0.35)
+            sep_g = nodes.new("ShaderNodeSeparateXYZ")
+            links.new(uv_out, sep_g.inputs["Vector"])
+            _, sx_g = _math_node(nodes, links, "MULTIPLY", sep_g.outputs["X"], grid_x)
+            _, sy_g = _math_node(nodes, links, "MULTIPLY", sep_g.outputs["Y"], grid_y)
+            _, fx_g = _math_node(nodes, links, "FRACT", sx_g)
+            _, fy_g = _math_node(nodes, links, "FRACT", sy_g)
+            _, inv_fx = _math_node(nodes, links, "SUBTRACT", 1.0, fx_g)
+            _, inv_fy = _math_node(nodes, links, "SUBTRACT", 1.0, fy_g)
+            _, dx_g = _math_node(nodes, links, "MINIMUM", fx_g, inv_fx)
+            _, dy_g = _math_node(nodes, links, "MINIMUM", fy_g, inv_fy)
+            _, d_edge = _math_node(nodes, links, "MINIMUM", dx_g, dy_g)
+            mr_g = nodes.new("ShaderNodeMapRange")
+            mr_g.clamp = True
+            mr_g.inputs["From Min"].default_value = max(0.0, half_w - feather)
+            mr_g.inputs["From Max"].default_value = half_w + feather
+            mr_g.inputs["To Min"].default_value = 0.0 if eff.invert else 1.0
+            mr_g.inputs["To Max"].default_value = 1.0 if eff.invert else 0.0
+            links.new(d_edge, mr_g.inputs["Value"])
+            _, grid_fac = _math_node(nodes, links, "MULTIPLY", mr_g.outputs["Result"], mix_fac, clamp=True)
+            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", grid_fac, cur_col, tuple(eff.color_a))
 
         elif etype == "NOISE_PLASMA":
             noise = nodes.new("ShaderNodeTexNoise")
@@ -576,6 +654,254 @@ def _apply_shader_effects(
                 links.new(add_s, comb_a.inputs["Z"])
                 _, added_col = _vec_math_node(nodes, links, "ADD", cur_col, comb_a.outputs[0])
                 _, cur_col = _vec_math_node(nodes, links, "MAXIMUM", added_col, (0.0, 0.0, 0.0))
+
+        # --- Classic After Effects Transitions (Wipes) ---
+        elif etype == "LINEAR_WIPE":
+            rad = math.radians(float(eff.angle))
+            dx, dy = math.cos(rad), math.sin(rad)
+            comp = max(0.0, min(1.0, float(eff.amount)))
+            feather = max(0.002, float(eff.softness) * 0.5)
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
+            _, proj = _vec_math_node(nodes, links, "DOT_PRODUCT", rel, (dx, dy, 0.0))
+            _, norm_p = _math_node(nodes, links, "ADD", proj, 0.5)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = comp - feather * 0.5
+            mr.inputs["From Max"].default_value = comp + feather * 0.5
+            mr.inputs["To Min"].default_value = 1.0 if eff.invert else 0.0
+            mr.inputs["To Max"].default_value = 0.0 if eff.invert else 1.0
+            links.new(norm_p, mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        elif etype == "RADIAL_WIPE":
+            comp = max(0.0, min(1.0, float(eff.amount)))
+            feather = max(0.002, float(eff.softness) * 0.25)
+            start_off = (float(eff.angle) % 360.0) / 360.0
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
+            sep = nodes.new("ShaderNodeSeparateXYZ")
+            links.new(rel, sep.inputs["Vector"])
+            _, ang_rad = _math_node(nodes, links, "ARCTAN2", sep.outputs["X"], sep.outputs["Y"])
+            _, ang_norm = _math_node(nodes, links, "DIVIDE", ang_rad, math.tau)
+            _, ang_shift = _math_node(nodes, links, "ADD", ang_norm, 1.0 - start_off)
+            _, ang_frac = _math_node(nodes, links, "FRACT", ang_shift)
+            if eff.invert:
+                _, ang_frac = _math_node(nodes, links, "SUBTRACT", 1.0, ang_frac)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = comp - feather * 0.5
+            mr.inputs["From Max"].default_value = comp + feather * 0.5
+            mr.inputs["To Min"].default_value = 0.0
+            mr.inputs["To Max"].default_value = 1.0
+            links.new(ang_frac, mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        elif etype == "VENETIAN_BLINDS":
+            rad = math.radians(float(eff.angle))
+            dx, dy = math.cos(rad), math.sin(rad)
+            comp = max(0.0, min(1.0, float(eff.amount)))
+            strips = max(1.0, float(eff.scale))
+            feather = max(0.002, float(eff.softness) * 0.35)
+            _, proj = _vec_math_node(nodes, links, "DOT_PRODUCT", uv_out, (dx, dy, 0.0))
+            _, scaled = _math_node(nodes, links, "MULTIPLY", proj, strips)
+            _, cell = _math_node(nodes, links, "FRACT", scaled)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = comp - feather * 0.5
+            mr.inputs["From Max"].default_value = comp + feather * 0.5
+            mr.inputs["To Min"].default_value = 1.0 if eff.invert else 0.0
+            mr.inputs["To Max"].default_value = 0.0 if eff.invert else 1.0
+            links.new(cell, mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        elif etype == "IRIS_WIPE":
+            comp = max(0.0, min(1.0, float(eff.amount)))
+            feather = max(0.002, float(eff.softness) * 0.35)
+            cutoff = (1.0 - comp) * 0.72
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
+            _, dist = _vec_math_node(nodes, links, "LENGTH", rel)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = cutoff - feather * 0.5
+            mr.inputs["From Max"].default_value = cutoff + feather * 0.5
+            mr.inputs["To Min"].default_value = 0.0 if eff.invert else 1.0
+            mr.inputs["To Max"].default_value = 1.0 if eff.invert else 0.0
+            links.new(dist, mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        # --- Classic After Effects Generators ---
+        elif etype == "CHECKERBOARD":
+            chk = nodes.new("ShaderNodeTexChecker")
+            chk.inputs["Scale"].default_value = max(1.0, float(eff.scale))
+            chk.inputs["Color1"].default_value = tuple(eff.color_a)
+            chk.inputs["Color2"].default_value = tuple(eff.color_b)
+            links.new(uv_out, chk.inputs["Vector"])
+            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", mix_fac, cur_col, chk.outputs["Color"])
+
+        elif etype == "CIRCLE_GEN":
+            cx_v = max(0.0, min(1.0, float(eff.offset_x)))
+            cy_v = max(0.0, min(1.0, float(eff.offset_y)))
+            rad_v = max(0.005, float(eff.radius))
+            feather = max(0.002, float(eff.softness) * 0.5)
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (cx_v, cy_v, 0.0))
+            _, dist = _vec_math_node(nodes, links, "LENGTH", rel)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = rad_v - feather * 0.5
+            mr.inputs["From Max"].default_value = rad_v + feather * 0.5
+            mr.inputs["To Min"].default_value = 0.0 if eff.invert else 1.0
+            mr.inputs["To Max"].default_value = 1.0 if eff.invert else 0.0
+            links.new(dist, mr.inputs["Value"])
+            _, blend_fac = _math_node(nodes, links, "MULTIPLY", mr.outputs["Result"], mix_fac, clamp=True)
+            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", blend_fac, cur_col, tuple(eff.color_a))
+
+        elif etype == "FRACTAL_NOISE":
+            noise = nodes.new("ShaderNodeTexNoise")
+            noise.noise_dimensions = "4D"
+            noise.inputs["Scale"].default_value = max(0.2, float(eff.scale))
+            noise.inputs["Detail"].default_value = 6.0
+            noise.inputs["Roughness"].default_value = 0.55
+            links.new(uv_out, noise.inputs["Vector"])
+            _, t_ev = _math_node(nodes, links, "MULTIPLY", time_out, float(eff.speed) * 0.04)
+            links.new(t_ev, noise.inputs["W"])
+            # Contrast & brightness shaping around 0.5
+            _, centered = _math_node(nodes, links, "SUBTRACT", noise.outputs["Fac"], 0.5)
+            _, contrasted = _math_node(nodes, links, "MULTIPLY", centered, max(0.05, float(eff.amount) * 2.0))
+            _, shifted = _math_node(nodes, links, "ADD", contrasted, 0.5 + float(eff.offset_x), clamp=True)
+            if eff.invert:
+                _, shifted = _math_node(nodes, links, "SUBTRACT", 1.0, shifted, clamp=True)
+            comb_fn = nodes.new("ShaderNodeCombineXYZ")
+            links.new(shifted, comb_fn.inputs["X"])
+            links.new(shifted, comb_fn.inputs["Y"])
+            links.new(shifted, comb_fn.inputs["Z"])
+            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", mix_fac, cur_col, comb_fn.outputs["Vector"])
+
+        # --- Classic After Effects Stylize ---
+        elif etype == "CC_LIGHT_SWEEP":
+            rad = math.radians(float(eff.angle))
+            dx, dy = math.cos(rad), math.sin(rad)
+            center_pos = float(eff.offset_x)
+            width = max(0.01, float(eff.radius))
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
+            _, proj = _vec_math_node(nodes, links, "DOT_PRODUCT", rel, (dx, dy, 0.0))
+            _, norm_p = _math_node(nodes, links, "ADD", proj, 0.5)
+            _, diff = _math_node(nodes, links, "SUBTRACT", norm_p, center_pos)
+            _, adiff = _math_node(nodes, links, "ABSOLUTE", diff)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = 0.0
+            mr.inputs["From Max"].default_value = width
+            mr.inputs["To Min"].default_value = 1.0
+            mr.inputs["To Max"].default_value = 0.0
+            links.new(adiff, mr.inputs["Value"])
+            _, sweep_sq = _math_node(nodes, links, "MULTIPLY", mr.outputs["Result"], mr.outputs["Result"])
+            _, sweep_str = _math_node(nodes, links, "MULTIPLY", sweep_sq, max(0.0, float(eff.intensity)) * mix_fac)
+            ca = tuple(eff.color_a)
+            _, sweep_col = _vec_math_node(nodes, links, "SCALE", (ca[0], ca[1], ca[2]), scale=sweep_str)
+            _, cur_col = _vec_math_node(nodes, links, "ADD", cur_col, sweep_col)
+
+        elif etype == "ROUGHEN_EDGES":
+            noise = nodes.new("ShaderNodeTexNoise")
+            noise.noise_dimensions = "4D"
+            noise.inputs["Scale"].default_value = max(0.5, float(eff.scale))
+            noise.inputs["Detail"].default_value = 5.0
+            links.new(uv_out, noise.inputs["Vector"])
+            _, t_ev = _math_node(nodes, links, "MULTIPLY", time_out, float(eff.speed) * 0.03)
+            links.new(t_ev, noise.inputs["W"])
+            border = max(0.0, min(0.95, float(eff.amount)))
+            soft = max(0.01, float(eff.softness) * 0.4)
+            # Combine noise with radial edge distance so edges erode organically
+            _, rel = _vec_math_node(nodes, links, "SUBTRACT", uv_out, (0.5, 0.5, 0.0))
+            _, edge_d = _vec_math_node(nodes, links, "LENGTH", rel)
+            _, n_scaled = _math_node(nodes, links, "MULTIPLY", noise.outputs["Fac"], border)
+            _, eroded = _math_node(nodes, links, "SUBTRACT", cur_alpha, n_scaled)
+            _, edge_bias = _math_node(nodes, links, "MULTIPLY", edge_d, border * 0.5)
+            _, eroded2 = _math_node(nodes, links, "SUBTRACT", eroded, edge_bias)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = 0.5 - soft * 0.5
+            mr.inputs["From Max"].default_value = 0.5 + soft * 0.5
+            mr.inputs["To Min"].default_value = 0.0
+            mr.inputs["To Max"].default_value = 1.0
+            links.new(eroded2, mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        elif etype == "FIND_EDGES":
+            bw = nodes.new("ShaderNodeRGBToBW")
+            links.new(cur_col, bw.inputs["Color"])
+            if _allow_spatial:
+                step_uv = 0.004
+                c_r, _ = _sample_prior_at_uv(_offset_uv(step_uv, 0.0), effects[:ei])
+                c_u, _ = _sample_prior_at_uv(_offset_uv(0.0, step_uv), effects[:ei])
+                bw_r = nodes.new("ShaderNodeRGBToBW")
+                bw_u = nodes.new("ShaderNodeRGBToBW")
+                links.new(c_r, bw_r.inputs["Color"])
+                links.new(c_u, bw_u.inputs["Color"])
+                _, gx = _math_node(nodes, links, "SUBTRACT", bw_r.outputs["Val"], bw.outputs["Val"])
+                _, gy = _math_node(nodes, links, "SUBTRACT", bw_u.outputs["Val"], bw.outputs["Val"])
+                _, agx = _math_node(nodes, links, "ABSOLUTE", gx)
+                _, agy = _math_node(nodes, links, "ABSOLUTE", gy)
+                _, mag = _math_node(nodes, links, "ADD", agx, agy)
+                _, boosted = _math_node(nodes, links, "MULTIPLY", mag, max(0.5, float(eff.intensity) * 4.0), clamp=True)
+            else:
+                _, boosted = _math_node(nodes, links, "MULTIPLY", bw.outputs["Val"], max(0.5, float(eff.intensity)), clamp=True)
+            if not eff.invert:
+                # Classic AE Find Edges shows dark ink lines on white background (Invert flips to white on black)
+                _, edge_v = _math_node(nodes, links, "SUBTRACT", 1.0, boosted, clamp=True)
+            else:
+                edge_v = boosted
+            comb_e = nodes.new("ShaderNodeCombineXYZ")
+            links.new(edge_v, comb_e.inputs["X"])
+            links.new(edge_v, comb_e.inputs["Y"])
+            links.new(edge_v, comb_e.inputs["Z"])
+            _, cur_col = compat.mix_rgba_node(nodes, links, "MIX", mix_fac, cur_col, comb_e.outputs["Vector"])
+
+        # --- Classic After Effects Color Correction ---
+        elif etype == "VIBRANCE":
+            hsv = nodes.new("ShaderNodeHueSaturation")
+            hsv.inputs["Hue"].default_value = 0.5
+            # Vibrance boosts saturation smoothly without blowing out highlights
+            sat_val = max(0.0, 1.0 + float(eff.amount) * 0.75 * float(eff.intensity))
+            hsv.inputs["Saturation"].default_value = sat_val
+            hsv.inputs["Value"].default_value = 1.0
+            hsv.inputs["Fac"].default_value = mix_fac
+            links.new(cur_col, hsv.inputs["Color"])
+            cur_col = hsv.outputs["Color"]
+
+        elif etype == "PHOTO_FILTER":
+            density = max(0.0, min(1.0, float(eff.amount))) * mix_fac
+            _, filtered = compat.mix_rgba_node(nodes, links, "MULTIPLY", density, cur_col, tuple(eff.color_a))
+            cur_col = filtered
+
+        # --- Classic After Effects Keying & Matte ---
+        elif etype == "EXTRACT_LUMA":
+            bw = nodes.new("ShaderNodeRGBToBW")
+            links.new(cur_col, bw.inputs["Color"])
+            thr = max(0.0, min(1.0, float(eff.threshold)))
+            soft = max(0.005, float(eff.softness) * 0.5)
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = thr
+            mr.inputs["From Max"].default_value = min(1.0, thr + soft)
+            mr.inputs["To Min"].default_value = 1.0 if eff.invert else 0.0
+            mr.inputs["To Max"].default_value = 0.0 if eff.invert else 1.0
+            links.new(bw.outputs["Val"], mr.inputs["Value"])
+            _, cur_alpha = _math_node(nodes, links, "MULTIPLY", cur_alpha, mr.outputs["Result"], clamp=True)
+
+        elif etype == "SIMPLE_CHOKER":
+            choke = max(-0.85, min(0.85, float(eff.amount)))
+            soft = max(0.005, float(eff.softness) * 0.25)
+            lo_c = max(0.0, choke)
+            hi_c = min(1.0, 1.0 + min(0.0, choke))
+            if hi_c <= lo_c + 0.01:
+                hi_c = min(1.0, lo_c + max(0.01, soft))
+            mr = nodes.new("ShaderNodeMapRange")
+            mr.clamp = True
+            mr.inputs["From Min"].default_value = lo_c
+            mr.inputs["From Max"].default_value = hi_c
+            mr.inputs["To Min"].default_value = 0.0
+            mr.inputs["To Max"].default_value = 1.0
+            links.new(cur_alpha, mr.inputs["Value"])
+            cur_alpha = mr.outputs["Result"]
 
     return cur_col, cur_alpha, emission_boost
 
@@ -680,7 +1006,6 @@ def _build_blend_mode_output(nodes, links, mat, layer, color_out, alpha_out, emi
         return
 
     # NORMAL mode: Clean Emission (crisp motion-graphics colors unaffected by scene shading)
-    # mixed with Transparent BSDF by final_alpha
     emit = nodes.new("ShaderNodeEmission")
     links.new(color_out, emit.inputs["Color"])
     if isinstance(emission_boost, (int, float)):
@@ -688,18 +1013,53 @@ def _build_blend_mode_output(nodes, links, mat, layer, color_out, alpha_out, emi
     else:
         links.new(emission_boost, emit.inputs["Strength"])
 
-    transp = nodes.new("ShaderNodeBsdfTransparent")
-    mix_sh = nodes.new("ShaderNodeMixShader")
-    links.new(final_alpha, mix_sh.inputs["Fac"])
-    links.new(transp.outputs["BSDF"], mix_sh.inputs[1])
-    links.new(emit.outputs["Emission"], mix_sh.inputs[2])
-    links.new(mix_sh.outputs["Shader"], out_node.inputs["Surface"])
+    # Hardware Z-depth sorting: opaque SOLID / TEXT / SHAPE / SVG layers (Normal blend, 100% opacity, no masks/mattes/alpha FX)
+    # connect Emission DIRECTLY to Material Output (no Transparent BSDF!) + DITHERED so Blender 5.x EEVEE compiles them as
+    # true opaque depth-writing surfaces — guaranteeing Timeline stack order is ALWAYS respected!
+    _ALPHA_FX_TYPES = {
+        "GAUSSIAN_BLUR", "DIRECTIONAL_BLUR", "RADIAL_BLUR", "GLOW", "NEON_GLOW",
+        "DROP_SHADOW", "STROKE_OUTLINE", "ROUGHEN_EDGES", "LINEAR_WIPE", "RADIAL_WIPE",
+        "VENETIAN_BLINDS", "IRIS_WIPE", "EXTRACT_LUMA", "SIMPLE_CHOKER", "VIGNETTE",
+        "CIRCLE_GEN", "CHECKER_GRID",
+    }
+    has_active_mask = any(getattr(m, "enabled", True) for m in getattr(layer, "masks", ()))
+    has_alpha_fx = bool(getattr(layer, "effects_enabled", True)) and any(
+        getattr(e, "enabled", True) and getattr(e, "effect_type", "") in _ALPHA_FX_TYPES
+        for e in getattr(layer, "effects", ())
+    )
+    has_matte = getattr(layer, "track_matte_type", "NONE") != "NONE"
+    base_col_alpha = 1.0
+    if layer.layer_type in ("SOLID", "SVG") and len(getattr(layer, "solid_color", ())) >= 4:
+        base_col_alpha = float(layer.solid_color[3])
+    elif layer.layer_type == "TEXT" and len(getattr(layer, "text_color", ())) >= 4:
+        base_col_alpha = float(layer.text_color[3])
+    elif layer.layer_type == "SHAPE" and len(getattr(layer, "fill_color", ())) >= 4:
+        base_col_alpha = float(layer.fill_color[3])
 
-    # For opaque 3D text/shapes, DITHERED gives ultra-clean Z-depth occlusion against 3D meshes!
-    if not ghost_pass and alpha_mul >= 0.999 and layer.is_3d and layer.opacity >= 99.5 and layer.layer_type in ("TEXT", "SHAPE"):
+    is_opaque_2d_or_3d = (
+        not ghost_pass
+        and alpha_mul >= 0.999
+        and layer.opacity >= 99.5
+        and base_col_alpha >= 0.995
+        and layer.layer_type in ("SOLID", "TEXT", "SHAPE", "SVG")
+        and not has_active_mask
+        and not has_matte
+        and not has_alpha_fx
+    )
+    if is_opaque_2d_or_3d:
+        links.new(emit.outputs["Emission"], out_node.inputs["Surface"])
         compat.set_material_opaque_dithered(mat)
     else:
-        compat.set_material_alpha_blended(mat)
+        transp = nodes.new("ShaderNodeBsdfTransparent")
+        mix_sh = nodes.new("ShaderNodeMixShader")
+        links.new(final_alpha, mix_sh.inputs["Fac"])
+        links.new(transp.outputs["BSDF"], mix_sh.inputs[1])
+        links.new(emit.outputs["Emission"], mix_sh.inputs[2])
+        links.new(mix_sh.outputs["Shader"], out_node.inputs["Surface"])
+        if not ghost_pass and alpha_mul >= 0.999 and layer.opacity >= 99.5 and layer.layer_type in ("IMAGE", "VIDEO") and not has_alpha_fx:
+            compat.set_material_opaque_dithered(mat)
+        else:
+            compat.set_material_alpha_blended(mat)
 
 
 # ---------------------------------------------------------------------------
@@ -783,7 +1143,7 @@ def _rebuild_reflective_floor_material(scene: bpy.types.Scene, layer) -> None:
 # Track Matte Shader Masking
 # ---------------------------------------------------------------------------
 
-def _apply_track_matte(scene: bpy.types.Scene, nodes, links, layer, uv_socket, alpha_out):
+def _apply_track_matte(scene: bpy.types.Scene, nodes, links, layer, uv_socket, alpha_out, screen_uv=None):
     """Apply Alpha / Alpha Inverted / Luma / Luma Inverted track matte."""
     matte_layer = _resolve_matte_layer(scene, layer)
     if matte_layer is None:
@@ -805,6 +1165,24 @@ def _apply_track_matte(scene: bpy.types.Scene, nodes, links, layer, uv_socket, a
             _, mask_sock = _math_node(nodes, links, "SUBTRACT", 1.0, mask_sock, clamp=True)
         _, masked = _math_node(nodes, links, "MULTIPLY", alpha_out, mask_sock, clamp=True)
         return masked
+
+    # Case 1b: Matte source is a GREASE_PENCIL Paint layer -> sample live Write-On rasterized mask in comp Window UV!
+    if matte_layer.layer_type == "GREASE_PENCIL":
+        from . import gp_paint
+        mask_img = gp_paint.sync_gp_mask_image(scene, matte_layer)
+        if mask_img is not None:
+            sample_uv = screen_uv if screen_uv is not None else uv_socket
+            mc, ma = _sample_image_with_offset(nodes, links, mask_img, sample_uv, 0.0, 0.0)
+            if mtype in ("LUMA", "LUMA_INV"):
+                bw = nodes.new("ShaderNodeRGBToBW")
+                links.new(mc, bw.inputs["Color"])
+                mask_sock = bw.outputs["Val"]
+            else:
+                mask_sock = ma
+            if mtype in ("ALPHA_INV", "LUMA_INV"):
+                _, mask_sock = _math_node(nodes, links, "SUBTRACT", 1.0, mask_sock, clamp=True)
+            _, masked = _math_node(nodes, links, "MULTIPLY", alpha_out, mask_sock, clamp=True)
+            return masked
 
     # Case 2: Matte source is TEXT or SHAPE (e.g., Video/Plasma matted inside Text!)
     # Project the current layer's full material directly onto the Text/Shape matte geometry
@@ -843,6 +1221,11 @@ def _sync_vector_track_mattes(scene: bpy.types.Scene) -> None:
 def rebuild_layer_material(scene: bpy.types.Scene, layer) -> None:
     """Build or rebuild the GPU shader node tree for a MotionLayer."""
     if layer.layer_type == "NULL":
+        return
+
+    if layer.layer_type == "GREASE_PENCIL":
+        from . import gp_paint
+        gp_paint.sync_gp_layer(scene, layer, update_mask=True)
         return
 
     if layer.layer_type == "ADJUSTMENT":
@@ -941,7 +1324,7 @@ def _build_single_layer_material(
         scene, nodes, links, layer, uv_out, screen_uv, col_out, alpha_out, time_node.outputs[0], active_effects,
         is_stroke=is_stroke,
     )
-    alpha_out = _apply_track_matte(scene, nodes, links, layer, uv_out, alpha_out)
+    alpha_out = _apply_track_matte(scene, nodes, links, layer, uv_out, alpha_out, screen_uv=screen_uv)
     from . import masks_engine
     alpha_out = masks_engine.apply_layer_masks_shader(scene, nodes, links, layer, base_uv, alpha_out)
     _build_blend_mode_output(
@@ -958,6 +1341,10 @@ def update_layer_material_frame(scene: bpy.types.Scene, layer, frame: float, is_
     if not is_rendering:
         if fx_extras.effects_changed(layer):
             rebuild_layer_material(scene, layer)
+        elif layer.opacity < 99.5:
+            m_chk = bpy.data.materials.get(f"ML_Mat_{layer.uid}")
+            if m_chk is not None and getattr(m_chk, "surface_render_method", "") == "DITHERED":
+                rebuild_layer_material(scene, layer)
         from . import masks_engine
         if getattr(layer, "masks", None):
             masks_engine.sync_layer_masks_live(scene, layer, frame=frame)
@@ -1178,8 +1565,11 @@ def _build_comp_generator_image(etype: str, eff, fx_i: int):
     if etype == "GRADIENT_RAMP":
         w, h = 128, 72
         ca, cb = tuple(eff.color_a[:3]), tuple(eff.color_b[:3])
-        ang = math.radians(float(eff.angle))
-        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        sx, sy = float(eff.offset_x), float(eff.offset_y)
+        ex, ey = float(getattr(eff, "end_x", 0.5)), float(getattr(eff, "end_y", 0.0))
+        dx, dy = ex - sx, ey - sy
+        len_sq = max(1e-5, dx * dx + dy * dy)
+        r_end = max(1e-4, math.hypot(dx, dy))
         is_radial = (eff.mode == "RADIAL")
 
         def _fill(img, ww, hh):
@@ -1187,14 +1577,14 @@ def _build_comp_generator_image(etype: str, eff, fx_i: int):
             inv_w = 1.0 / max(1, ww - 1)
             inv_h = 1.0 / max(1, hh - 1)
             for y in range(hh):
-                v = y * inv_h - 0.5
+                v = y * inv_h
                 row = y * ww * 4
                 for x in range(ww):
-                    u = x * inv_w - 0.5
+                    u = x * inv_w
                     if is_radial:
-                        t = min(1.0, max(0.0, math.hypot(u * 2.0, v * 2.0)))
+                        t = min(1.0, max(0.0, math.hypot(u - sx, v - sy) / r_end))
                     else:
-                        t = min(1.0, max(0.0, (u * cos_a - v * sin_a) + 0.5))
+                        t = min(1.0, max(0.0, ((u - sx) * dx + (v - sy) * dy) / len_sq))
                     i = row + x * 4
                     px[i] = ca[0] + (cb[0] - ca[0]) * t
                     px[i + 1] = ca[1] + (cb[1] - ca[1]) * t
@@ -1227,22 +1617,31 @@ def _build_comp_generator_image(etype: str, eff, fx_i: int):
 
     if etype == "CHECKER_GRID":
         w, h = 256, 144
-        ca, cb = tuple(eff.color_a[:3]), tuple(eff.color_b[:3])
-        cells_x = max(2.0, float(eff.scale) * 2.0)
-        cells_y = max(2.0, cells_x * (h / float(w)))
+        ca = tuple(eff.color_a[:3])
+        cells_x = max(1.0, float(eff.scale))
+        cells_y = max(1.0, float(getattr(eff, "scale_y", cells_x * (h / float(w)))))
+        half_w = max(0.005, min(0.501, float(eff.radius) * 0.5))
 
         def _fill(img, ww, hh):
-            px = array.array("f", [1.0]) * (ww * hh * 4)
+            px = array.array("f", [0.0]) * (ww * hh * 4)
+            inv_w = 1.0 / float(ww)
+            inv_h = 1.0 / float(hh)
             for y in range(hh):
-                cy = int((y / float(hh)) * cells_y)
+                fy = (y * inv_h * cells_y) % 1.0
+                dy = min(fy, 1.0 - fy)
                 row = y * ww * 4
                 for x in range(ww):
-                    cx = int((x / float(ww)) * cells_x)
-                    col = ca if ((cx + cy) & 1) == 0 else cb
-                    i = row + x * 4
-                    px[i] = col[0]
-                    px[i + 1] = col[1]
-                    px[i + 2] = col[2]
+                    fx = (x * inv_w * cells_x) % 1.0
+                    dx = min(fx, 1.0 - fx)
+                    on_line = (min(dx, dy) <= half_w)
+                    if eff.invert:
+                        on_line = not on_line
+                    if on_line:
+                        i = row + x * 4
+                        px[i] = ca[0]
+                        px[i + 1] = ca[1]
+                        px[i + 2] = ca[2]
+                        px[i + 3] = 1.0
             img.pixels.foreach_set(px)
 
         return _get_or_create_comp_procedural_image(f"ML_CompFX_Check_{fx_i}", w, h, _fill, non_color=False)
@@ -1382,16 +1781,29 @@ REALTIME_COMP_EFFECTS = frozenset({
 
 
 def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
-    from . import masks_engine
+    from . import layer_manager, masks_engine
     ml = scene.motion_layers
     cur_f = scene.frame_current if frame is None else int(frame)
     any_solo = any(l.solo for l in ml.layers)
+    n_layers = len(ml.layers)
+    comp_dist = max(0.5, float(getattr(ml, "comp_plane_distance", 5.0)))
+    z_step = float(layer_manager.LAYER_Z_STEP)
+
+    # Pre-check which renderable layers are visible at cur_f so we know if any sit ABOVE an Adjustment Layer
+    visible_renderable_indices = set()
+    for i, lyr in enumerate(ml.layers):
+        if not lyr.visible or lyr.layer_type in ("ADJUSTMENT", "NULL"):
+            continue
+        if (lyr.in_frame <= cur_f <= lyr.out_frame) and (not any_solo or lyr.solo):
+            visible_renderable_indices.add(i)
+
     adj_groups = []
     needs_glow_bloom = False
     sig_items = []
 
     # True After Effects stacking: lower layers apply FIRST, higher layers apply ON TOP!
-    for layer in reversed(ml.layers):
+    for rev_i, layer in enumerate(reversed(ml.layers)):
+        stack_idx = n_layers - 1 - rev_i
         if not layer.visible or not layer.effects_enabled:
             continue
         in_range = (layer.in_frame <= cur_f <= layer.out_frame)
@@ -1403,6 +1815,8 @@ def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
             if layer_op <= 0.001:
                 continue
             has_mask = masks_engine.has_active_masks(layer)
+            has_above = any(vi < stack_idx for vi in visible_renderable_indices)
+            d_cut = round(comp_dist - (n_layers - stack_idx) * z_step, 5)
             layer_effs = []
             for eff in layer.effects:
                 if eff.enabled:
@@ -1412,7 +1826,7 @@ def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
                     cc = tuple(round(float(c), 3) for c in eff.color_c[:3])
                     cd = tuple(round(float(c), 3) for c in eff.color_d[:3])
                     sig_items.append((
-                        layer.uid, round(layer_op, 3), has_mask, eff.effect_type,
+                        layer.uid, stack_idx, has_above, d_cut, round(layer_op, 3), has_mask, eff.effect_type,
                         round(float(eff.intensity), 4), round(float(eff.threshold), 4),
                         round(float(eff.radius), 4), round(float(eff.amount), 4),
                         round(float(eff.scale), 3), round(float(eff.speed), 3),
@@ -1421,7 +1835,7 @@ def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
                         round(float(eff.mix), 4), str(eff.mode), ca, cb, cc, cd,
                     ))
             if layer_effs:
-                adj_groups.append((layer, layer_op, has_mask, layer_effs))
+                adj_groups.append((layer, layer_op, has_mask, has_above, d_cut, layer_effs))
         else:
             comp_effs = []
             for eff in layer.effects:
@@ -1436,7 +1850,7 @@ def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
                     cc = tuple(round(float(c), 3) for c in eff.color_c)
                     cd = tuple(round(float(c), 3) for c in eff.color_d)
                     sig_items.append((
-                        layer.uid, round(layer_op, 3), False, eff.effect_type,
+                        layer.uid, stack_idx, False, 0.0, round(layer_op, 3), False, eff.effect_type,
                         round(float(eff.intensity), 4), round(float(eff.radius), 4),
                         round(float(eff.amount), 4), round(float(eff.threshold), 4),
                         round(float(eff.scale), 3), round(float(eff.speed), 3),
@@ -1445,7 +1859,7 @@ def _compute_compositor_sig(scene: bpy.types.Scene, frame: int | None = None):
                         round(float(eff.mix), 4), str(eff.mode), ca, cb, cc, cd,
                     ))
             if comp_effs:
-                adj_groups.append((layer, layer_op, False, comp_effs))
+                adj_groups.append((layer, layer_op, False, False, 0.0, comp_effs))
     return adj_groups, needs_glow_bloom, (needs_glow_bloom, tuple(sig_items))
 
 
@@ -1525,7 +1939,7 @@ def sync_adjustment_compositor_for_frame(scene: bpy.types.Scene, frame: int, is_
     else:
         _update_compositor_frame_shifts(scene, frame)
         from . import masks_engine
-        for adj_layer, _op, has_mask, _effs in adj_groups:
+        for adj_layer, _op, has_mask, _has_above, _d_cut, _effs in adj_groups:
             if has_mask:
                 masks_engine.evaluate_layer_mask_paths(adj_layer, frame)
                 masks_engine.render_layer_mask_image(scene, adj_layer, frame=frame, for_compositor=True)
@@ -1639,11 +2053,27 @@ def sync_adjustment_compositor(scene: bpy.types.Scene, frame: int | None = None)
         except Exception as exc:
             print(f"[MotionLayers] Global bloom skipped: {exc}")
 
+    # Enable Z-depth pass on view layers whenever any Adjustment Layer has layers above it
+    needs_depth_gate = any(has_above for _l, _op, _hm, has_above, _dc, _effs in adj_groups)
+    if needs_depth_gate:
+        try:
+            for vl in getattr(scene, "view_layers", ()):
+                if hasattr(vl, "use_pass_z") and not vl.use_pass_z:
+                    vl.use_pass_z = True
+        except Exception:
+            pass
+    rl_depth_sock = rl.outputs.get("Depth") if hasattr(rl.outputs, "get") else None
+    if rl_depth_sock is None:
+        for _o in getattr(rl, "outputs", ()):
+            if getattr(_o, "name", "") in ("Depth", "Z"):
+                rl_depth_sock = _o
+                break
+
     # Adjustment Layer Effects Stack — strictly top-to-bottom per Adjustment Layer, bottom-to-top across layers!
     res_x = max(1, int(getattr(scene.render, "resolution_x", 1920)))
     res_y = max(1, int(getattr(scene.render, "resolution_y", 1080)))
     fx_i = 0
-    for adj_layer, layer_op, has_mask, layer_effs in adj_groups:
+    for adj_layer, layer_op, has_mask, has_above, d_cut, layer_effs in adj_groups:
         pre_adj_sock = cur_sock
         for eff in layer_effs:
             cur_sock, x_pos = _apply_compositor_effect_node(
@@ -1677,6 +2107,28 @@ def sync_adjustment_compositor(scene: bpy.types.Scene, frame: int | None = None)
                     x_pos += 460
             except Exception as exc:
                 print(f"[MotionLayers] Adjustment mask skipped: {exc}")
+
+        # True After Effects stack isolation: if layers exist ABOVE this Adjustment Layer, gate its output
+        # by camera-space Depth > d_cut so layers above (Depth < d_cut) remain 100% unaffected!
+        if has_above and rl_depth_sock is not None and cur_sock is not pre_adj_sock:
+            try:
+                _math_id = "ShaderNodeMath" if compat.is_blender_5_or_newer() else "CompositorNodeMath"
+                try:
+                    dg = nodes.new(_math_id)
+                except Exception:
+                    dg = nodes.new("CompositorNodeMath" if _math_id == "ShaderNodeMath" else "ShaderNodeMath")
+                dg.name = f"ML_AdjDepthGate_{adj_layer.uid}"
+                dg.location = (x_pos, -420)
+                dg.operation = "GREATER_THAN"
+                links.new(rl_depth_sock, dg.inputs[0])
+                dg.inputs[1].default_value = float(d_cut)
+                d_mask = compat.comp_get_socket(dg.outputs, "Value", fallback_index=0)
+                mx_d, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", d_mask, pre_adj_sock, cur_sock)
+                mx_d.name = f"ML_AdjDepthMix_{adj_layer.uid}"
+                mx_d.location = (x_pos + 200, 0)
+                x_pos += 360
+            except Exception as exc:
+                print(f"[MotionLayers] Adjustment depth gate skipped: {exc}")
 
     _link_compositor_output(nodes, links, cur_sock, x_pos)
     if hasattr(tree, "update_tag"):
@@ -2718,6 +3170,149 @@ def _apply_compositor_effect_node(
             else:
                 cur_sock = out_s
                 x_pos += 220
+
+        elif etype == "VIBRANCE":
+            hsv = nodes.new("CompositorNodeHueSat")
+            hsv.name = f"ML_FX_{fx_i}_VIBRANCE"
+            hsv.location = (x_pos, 0)
+            compat.comp_set_input(hsv, ("Hue",), 0.5)
+            compat.comp_set_input(hsv, ("Saturation",), max(0.0, 1.0 + float(eff.amount) * 0.75 * float(eff.intensity)))
+            compat.comp_set_input(hsv, ("Value",), 1.0)
+            compat.comp_set_input(hsv, ("Fac", "Factor"), eff_mix)
+            links.new(cur_sock, compat.comp_get_socket(hsv.inputs, "Image", fallback_index=0))
+            cur_sock = compat.comp_get_socket(hsv.outputs, "Image", fallback_index=0)
+            x_pos += 220
+
+        elif etype == "PHOTO_FILTER":
+            ca = tuple(eff.color_a)
+            density = max(0.0, min(1.0, float(eff.amount))) * eff_mix
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MULTIPLY", density, cur_sock, (ca[0], ca[1], ca[2], 1.0))
+            mx.name = f"ML_FX_{fx_i}_PHOTO_FILTER"
+            mx.location = (x_pos, 0)
+            x_pos += 220
+
+        elif etype == "FIND_EDGES":
+            flt = nodes.new("CompositorNodeFilter")
+            flt.name = f"ML_FX_{fx_i}_FIND_EDGES"
+            flt.location = (x_pos, 0)
+            try:
+                flt.filter_type = "SOBEL"
+            except Exception:
+                pass
+            compat.comp_set_input(flt, ("Fac", "Factor"), min(1.0, max(0.0, float(eff.intensity) * 0.5)) * eff_mix)
+            links.new(cur_sock, compat.comp_get_socket(flt.inputs, "Image", fallback_index=0))
+            cur_sock = compat.comp_get_socket(flt.outputs, "Image", fallback_index=0)
+            x_pos += 220
+
+        elif etype == "CC_LIGHT_SWEEP":
+            gl = nodes.new("CompositorNodeGlare")
+            gl.name = f"ML_FX_{fx_i}_LIGHT_SWEEP"
+            gl.location = (x_pos, 0)
+            try:
+                gl.glare_type = "STREAKS"
+            except Exception:
+                pass
+            compat.comp_set_input(gl, ("Threshold",), 0.35)
+            compat.comp_set_input(gl, ("Mix",), max(-1.0, min(1.0, float(eff.intensity) * 0.35 - 0.5)))
+            links.new(cur_sock, compat.comp_get_socket(gl.inputs, "Image", fallback_index=0))
+            out_s = compat.comp_get_socket(gl.outputs, "Image", fallback_index=0)
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "ADD", max(0.0, min(1.0, float(eff.intensity) * 0.35)) * eff_mix, cur_sock, out_s)
+            mx.location = (x_pos + 180, 0)
+            x_pos += 340
+
+        elif etype == "MIRROR":
+            fl = nodes.new("CompositorNodeFlip")
+            fl.name = f"ML_FX_{fx_i}_MIRROR"
+            fl.location = (x_pos, 0)
+            try:
+                fl.axis = "Y" if (45.0 <= abs(float(eff.angle)) % 180.0 <= 135.0) else "X"
+            except Exception:
+                pass
+            links.new(cur_sock, compat.comp_get_socket(fl.inputs, "Image", fallback_index=0))
+            out_s = compat.comp_get_socket(fl.outputs, "Image", fallback_index=0)
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", eff_mix, cur_sock, out_s)
+            mx.location = (x_pos + 180, 0)
+            x_pos += 340
+
+        elif etype == "TWIRL":
+            ld = nodes.new("CompositorNodeLensdist")
+            ld.name = f"ML_FX_{fx_i}_TWIRL"
+            ld.location = (x_pos, 0)
+            compat.comp_set_input(ld, ("Distort", "Distortion"), max(-0.95, min(0.95, float(eff.amount) * 0.35)))
+            links.new(cur_sock, compat.comp_get_socket(ld.inputs, "Image", fallback_index=0))
+            out_s = compat.comp_get_socket(ld.outputs, "Image", fallback_index=0)
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", eff_mix, cur_sock, out_s)
+            mx.location = (x_pos + 180, 0)
+            x_pos += 340
+
+        elif etype == "EXTRACT_LUMA":
+            lm = nodes.new("CompositorNodeLumaMatte")
+            lm.name = f"ML_FX_{fx_i}_EXTRACT_LUMA"
+            lm.location = (x_pos, 0)
+            thr = max(0.0, min(1.0, float(eff.threshold)))
+            soft = max(0.01, float(eff.softness) * 0.5)
+            compat.comp_set_input(lm, ("Low", "Limit Low"), thr)
+            compat.comp_set_input(lm, ("High", "Limit High"), min(1.0, thr + soft))
+            links.new(cur_sock, compat.comp_get_socket(lm.inputs, "Image", fallback_index=0))
+            out_s = compat.comp_get_socket(lm.outputs, "Image", fallback_index=0)
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", eff_mix, cur_sock, out_s)
+            mx.location = (x_pos + 180, 0)
+            x_pos += 340
+
+        elif etype in ("SIMPLE_CHOKER", "ROUGHEN_EDGES"):
+            de = nodes.new("CompositorNodeDilateErode")
+            de.name = f"ML_FX_{fx_i}_{etype}"
+            de.location = (x_pos, 0)
+            dist_px = int(round(-float(eff.amount) * 20.0)) if etype == "SIMPLE_CHOKER" else int(round(-float(eff.amount) * 8.0))
+            try:
+                de.distance = dist_px
+            except Exception:
+                compat.comp_set_input(de, ("Distance", "Size"), dist_px)
+            links.new(cur_sock, compat.comp_get_socket(de.inputs, "Mask", fallback_index=0))
+            out_s = compat.comp_get_socket(de.outputs, "Mask", fallback_index=0)
+            mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", eff_mix, cur_sock, out_s)
+            mx.location = (x_pos + 180, 0)
+            x_pos += 340
+
+        elif etype in ("LINEAR_WIPE", "RADIAL_WIPE", "VENETIAN_BLINDS", "IRIS_WIPE", "CIRCLE_GEN"):
+            comp = max(0.0, min(1.0, float(eff.amount)))
+            if etype == "CIRCLE_GEN":
+                ca = tuple(eff.color_a)
+                mx, cur_sock = compat.comp_mix_rgba(
+                    nodes, links, "MIX", max(0.0, min(1.0, float(eff.radius) * 1.5)) * eff_mix,
+                    cur_sock, (ca[0], ca[1], ca[2], 1.0),
+                )
+                mx.name = f"ML_FX_{fx_i}_{etype}"
+                mx.location = (x_pos, 0)
+                x_pos += 220
+            else:
+                sa = nodes.new("CompositorNodeSetAlpha")
+                sa.name = f"ML_FX_{fx_i}_{etype}"
+                sa.location = (x_pos, 0)
+                rem = max(0.0, min(1.0, (comp if eff.invert else 1.0 - comp)))
+                links.new(cur_sock, compat.comp_get_socket(sa.inputs, "Image", fallback_index=0))
+                compat.comp_set_input(sa, ("Alpha",), rem)
+                out_s = compat.comp_get_socket(sa.outputs, "Image", fallback_index=0)
+                if eff_mix < 0.999:
+                    mx, cur_sock = compat.comp_mix_rgba(nodes, links, "MIX", eff_mix, cur_sock, out_s)
+                    mx.location = (x_pos + 180, 0)
+                    x_pos += 340
+                else:
+                    cur_sock = out_s
+                    x_pos += 220
+
+        elif etype in ("CHECKERBOARD", "FRACTAL_NOISE"):
+            # Lightweight procedural tint/contrast pass in compositor
+            ca = tuple(eff.color_a)
+            mx, cur_sock = compat.comp_mix_rgba(
+                nodes, links, "OVERLAY" if etype == "FRACTAL_NOISE" else "MIX",
+                eff_mix * (0.35 if etype == "FRACTAL_NOISE" else 0.5),
+                cur_sock,
+                (ca[0], ca[1], ca[2], 1.0),
+            )
+            mx.name = f"ML_FX_{fx_i}_{etype}"
+            mx.location = (x_pos, 0)
+            x_pos += 220
 
     except Exception as exc:
         # Never allow one compositor effect failure to abort the chain or leave output unlinked!

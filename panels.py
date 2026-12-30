@@ -439,11 +439,16 @@ def _draw_effect_params(layout, eff):
         layout.prop(eff, "intensity", text="Opacity")
         layout.prop(eff, "softness", text="Softness")
     elif et == "GRADIENT_RAMP":
-        layout.prop(eff, "mode", text="Type")
+        layout.prop(eff, "mode", text="Ramp Shape")
+        r_st = layout.row(align=True)
+        r_st.prop(eff, "offset_x", text="Start X")
+        r_st.prop(eff, "offset_y", text="Start Y")
+        r_en = layout.row(align=True)
+        r_en.prop(eff, "end_x", text="End X")
+        r_en.prop(eff, "end_y", text="End Y")
         r = layout.row(align=True)
-        r.prop(eff, "color_a", text="")
-        r.prop(eff, "color_b", text="")
-        layout.prop(eff, "angle", text="Angle")
+        r.prop(eff, "color_a", text="Start")
+        r.prop(eff, "color_b", text="End")
     elif et == "FOUR_COLOR_GRADIENT":
         r1 = layout.row(align=True)
         r1.prop(eff, "color_a", text="")
@@ -455,15 +460,20 @@ def _draw_effect_params(layout, eff):
         layout.prop(eff, "color_a", text="Color")
         if et == "STROKE_OUTLINE":
             layout.prop(eff, "radius", text="Edge Width")
-    elif et in ("CHECKER_GRID", "NOISE_PLASMA"):
+    elif et == "CHECKER_GRID":
+        layout.prop(eff, "color_a", text="Grid Color")
+        r_g = layout.row(align=True)
+        r_g.prop(eff, "scale", text="Size X")
+        r_g.prop(eff, "scale_y", text="Size Y")
+        layout.prop(eff, "radius", text="Line Width")
+    elif et == "NOISE_PLASMA":
         layout.prop(eff, "scale", text="Scale")
         r = layout.row(align=True)
         r.prop(eff, "color_a", text="")
         r.prop(eff, "color_b", text="")
-        if et == "NOISE_PLASMA":
-            layout.prop(eff, "color_c", text="Highlight")
-            layout.prop(eff, "speed", text="Evolution")
-            layout.prop(eff, "amount", text="Swirl")
+        layout.prop(eff, "color_c", text="Highlight")
+        layout.prop(eff, "speed", text="Evolution")
+        layout.prop(eff, "amount", text="Swirl")
     elif et == "BRIGHT_CONTRAST":
         layout.prop(eff, "offset_x", text="Brightness")
         layout.prop(eff, "amount", text="Contrast")

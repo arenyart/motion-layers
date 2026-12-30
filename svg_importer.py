@@ -1180,6 +1180,8 @@ def _create_svg_curve_object(
     cobj.parent = parent_obj
     # Tiny painter's-order Z offset prevents Z-fighting on overlapping SVG shapes
     cobj.location = (0.0, 0.0, order * 0.00025)
+    if is_stroke:
+        cobj.scale = (1.0, 1.0, 0.0)
     cobj["ml_svg_order"] = int(order)
     cobj["ml_svg_color"] = [float(rgba[0]), float(rgba[1]), float(rgba[2]), float(rgba[3])]
     cobj["ml_svg_is_stroke"] = bool(is_stroke)

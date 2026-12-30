@@ -1,6 +1,6 @@
 # MotionLayers — After Effects-Style 2D/3D Motion Graphics Studio for Blender (2026.12.29)
 
-**MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **54 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, native **SVG Vector Logo** import, and `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
+**MotionLayers** turns Blender (**4.2 LTS through 5.3+**) into an After Effects-style 2D/3D motion graphics studio with real 3D occlusion, Multi-Compositions & nested Pre-Comps, an authentic AE Workspace UI (Project, Effect Controls, Properties, Viewer, Timeline, Info, Preview, Align, Character, Effects & Presets), **70 GPU shader, geometry, and Blender Real-Time Compositor effects**, AE 2025-style smooth cursor-centered & Scrubby viewport zooming, RAM Preview caching, animated Bezier/polygon masks, native **SVG Vector Logo** import, and `.aep` / `.aet` / `.aepx` / `.jsx` project interoperability.
 
 ## Screenshots
 
@@ -42,17 +42,19 @@
 - **Click-by-Click Pen Tool (`G`)**: Click points directly in the Viewer to draw custom freeform mask paths with a live rubber-band preview, green close ring on the first vertex, `Enter`/Right-Click to close, `Backspace` to undo the last vertex, and `Esc` to cancel (`Shift+Drag` for Ellipse, `Ctrl+Drag` for Rectangle).
 - **Keyframeable Mask Points (`M`)**: Every mask exposes **`Mask Path`** in the Timeline. Click its stopwatch (or `Key Path` / `Key N pts`) to keyframe vertices (automatically converting parametric shapes to editable vertex paths), then scrub to another frame and drag any vertex live in the Viewer to morph and auto-keyframe the path.
 
-### 54 GPU Shader, Geometry & Blender Real-Time Compositor Effects
+### 70 GPU Shader, Geometry & Blender Real-Time Compositor Effects
 - **Compositor (GPU) — 24 Native Blender Real-Time Compositor Effects** *(usable on Adjustment Layers or any regular layer, running live on GPU in the 3D Viewport)*:
   - *Glare & Optics*: Glare / Streaks, Fog Glow / Bloom, Lens Ghosts / Flare, Lens Distortion & Dispersion, Sun Beams / God Rays.
   - *Blur & Filter*: Bokeh Blur, Bilateral Blur, Defocus / Lens Blur, Kuwahara Painterly, Dilate / Erode, Despeckle, Anti-Aliasing (SMAA), Edge Detect / Sobel, Emboss / Relief, Denoise.
   - *Color & Tone*: Color Balance 3-Way (Lift / Gamma / Gain), Tone Map HDR, Color Correction (Master Saturation / Contrast / Gamma / Gain), Black & White.
   - *Keying & Transform*: Chroma Key / Green Screen, Luminance Key, Color Spill Suppress, Flip / Mirror, Transform / Pan & Zoom.
+- **Generate (8)**: Gradient Ramp, 4-Color Gradient, Fill Color, Grid / Tech Pattern, Checkerboard, Circle, Fractal Noise, Fractal Plasma.
+- **Transition (4)**: Linear Wipe, Radial Wipe, Venetian Blinds, Iris Wipe.
+- **Glow & Stylize (10)**: Glow, Neon Glow, Drop Shadow, Outer Glow / Edge Rim, CC Light Sweep, Roughen Edges, Find Edges, Posterize, Threshold, Mosaic / Pixelate.
 - **Blur & Sharpen (4)**: Gaussian Blur, Directional Blur, Radial Zoom Blur, Unsharp Mask / Sharpen.
-- **Glow & Stylize (7)**: Glow, Neon Glow, Drop Shadow, Outer Glow / Edge Rim, Posterize, Threshold, Mosaic / Pixelate.
-- **Generate (5)**: Gradient Ramp, 4-Color Gradient, Fill Color, Grid / Tech Pattern, Fractal Plasma.
-- **Color Correction (7)**: Brightness & Contrast, Hue / Saturation, Exposure & Gamma, Levels, Tint (Duotone), Tritone, Invert.
-- **Distort & Glitch (4)**: RGB Split (Chromatic), Digital Glitch, Turbulent Displace, Wave Warp.
+- **Color Correction (9)**: Brightness & Contrast, Hue / Saturation, Exposure & Gamma, Levels, Vibrance, Photo Filter, Tint (Duotone), Tritone, Invert.
+- **Distort & Glitch (6)**: RGB Split (Chromatic), Digital Glitch, Turbulent Displace, Wave Warp, Mirror, Twirl.
+- **Keying & Matte (2)**: Extract (Luma Key), Simple Choker.
 - **Film & Finish (3)**: Film Grain, Vignette, CRT Scanlines.
 
 ### Layers, Typography, Vector Logos, Compositions & After Effects File Support

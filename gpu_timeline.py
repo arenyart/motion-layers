@@ -292,7 +292,7 @@ class TimelineLayout:
                         if anim_only and not anim_params:
                             continue
                         is_tl_open = (eff.uid in _TIMELINE_EXPANDED_EFFECTS)
-                        specs = ae_studio_ui._get_effect_param_specs(eff.effect_type)
+                        specs = [sp for sp in ae_studio_ui._get_effect_param_specs(eff.effect_type) if sp[2] != "MODE_TOGGLE"]
                         shown_specs = []
                         if anim_only:
                             shown_specs = [sp for sp in specs if sp[1] in anim_params]
@@ -404,6 +404,9 @@ class TimelineLayout:
                     prop_specs.append(("opacity", "Opacity"))
                 if layer.show_trim and layer.layer_type == "SHAPE":
                     prop_specs.append(("trim_end", "Stroke Trim"))
+                if getattr(layer, "show_write_on", False) and layer.layer_type == "GREASE_PENCIL":
+                    prop_specs.append(("gp_write_on_start", "Write-On Start"))
+                    prop_specs.append(("gp_write_on_end", "Write-On End"))
                 if not prop_specs and not anim_only and not added_fx_or_ta:
                     prop_specs = [
                         ("position", "Position"),
@@ -505,6 +508,26 @@ def _draw_timeline_contents(
             bh_m = max(1.0, by1 - by0)
             draw_rect(bx0, by0, bw_m, bh_m, (0.22, 0.56, 0.98, 0.16))
             draw_rect_outline(bx0, by0, bw_m, bh_m, (0.36, 0.76, 1.0, 0.92))
+
+        # Comp Frame Range Indicator: darken out-of-range track regions (< frame_start or > frame_end)
+        rng_x0 = layout.frame_to_x(layout.f_start)
+        rng_x1 = layout.frame_to_x(layout.f_end)
+        body_h_rng = max(0.0, layout.body_top - FOOTER_H)
+        if body_h_rng > 0.0:
+            if rng_x0 > layout.track_x:
+                w_pre = min(rng_x0, float(layout.region_w)) - layout.track_x
+                if w_pre > 0.5:
+                    draw_rect(layout.track_x, FOOTER_H, w_pre, body_h_rng, (0.025, 0.028, 0.035, 0.56))
+            if rng_x1 < layout.region_w:
+                x_post = max(float(layout.track_x), rng_x1)
+                w_post = float(layout.region_w) - x_post
+                if w_post > 0.5:
+                    draw_rect(x_post, FOOTER_H, w_post, body_h_rng, (0.025, 0.028, 0.035, 0.56))
+            if layout.track_x <= rng_x0 <= layout.region_w:
+                draw_line(rng_x0, FOOTER_H, rng_x0, layout.body_top, (0.36, 0.72, 0.88, 0.70))
+            if layout.track_x <= rng_x1 <= layout.region_w:
+                draw_line(rng_x1, FOOTER_H, rng_x1, layout.body_top, (0.96, 0.56, 0.22, 0.92))
+                draw_line(rng_x1 + 1.0, FOOTER_H, rng_x1 + 1.0, layout.body_top, (0.96, 0.56, 0.22, 0.35))
 
     # 2. Opaque Top Timeline Action Bar (Stacked Big Blue Timecode + Quick Controls) — always crisp on top!
     _draw_timeline_action_bar(scene, layout, ui_state)
@@ -929,8 +952,12 @@ def _draw_render_queue_view(scene, layout: TimelineLayout, ui_state: ae_studio_u
     draw_text(10, 6, "Ctrl+M: Queue Comp · F12: Render Frame · Ctrl+F12: Render Anim · Click Render Settings for full Blender controls", size=8, color=AE_TEXT_DIM)
 
 
+_PENDING_RENDER_SETTINGS_COMP: str | None = None
+
+
 def _handle_render_queue_event(context, event, rx: float, ry: float, layout: TimelineLayout, ui_state: ae_studio_ui.StudioUIState) -> bool:
     """Process mouse & wheel interactions inside the Render Queue panel."""
+    global _PENDING_RENDER_SETTINGS_COMP
     from . import exporter
     scene = context.scene
     ml = scene.motion_layers
@@ -941,6 +968,18 @@ def _handle_render_queue_event(context, event, rx: float, ry: float, layout: Tim
         n_items = len(rq) if rq is not None else 0
         max_rq_scroll = max(0.0, n_items * RQ_ROW_H - max(1.0, float(layout.body_top - FOOTER_H)))
         ml.timeline_scroll_y = max(0.0, min(max_rq_scroll, ml.timeline_scroll_y - direction * 24.0))
+        return True
+
+    # Open modal Render Settings dialog on mouse RELEASE so the release event cannot
+    # accidentally click the dialog's OK button when clamped near the bottom of the screen!
+    if event.type == "LEFTMOUSE" and event.value == "RELEASE" and _PENDING_RENDER_SETTINGS_COMP is not None:
+        target_comp = _PENDING_RENDER_SETTINGS_COMP
+        _PENDING_RENDER_SETTINGS_COMP = None
+        try:
+            bpy.ops.motion_layers.blender_render_settings("INVOKE_DEFAULT", comp_name=target_comp)
+        except Exception as exc:
+            if ui_state is not None:
+                ui_state.set_status(f"Render Settings: {exc}")
         return True
 
     if event.type != "LEFTMOUSE" or event.value != "PRESS":
@@ -956,11 +995,7 @@ def _handle_render_queue_event(context, event, rx: float, ry: float, layout: Tim
         for bid, (bx, by, bw, bh) in btns.items():
             if bx <= rx <= bx + bw and by <= ry <= by + bh:
                 if bid == "settings":
-                    try:
-                        bpy.ops.motion_layers.blender_render_settings("INVOKE_DEFAULT", comp_name=scene.name)
-                    except Exception as exc:
-                        if ui_state is not None:
-                            ui_state.set_status(f"Render Settings: {exc}")
+                    _PENDING_RENDER_SETTINGS_COMP = scene.name
                 elif bid == "frame":
                     _ok, msg = exporter.render_composition(scene, mode="FRAME", interactive=True)
                     if ui_state is not None:
@@ -1007,10 +1042,7 @@ def _handle_render_queue_event(context, event, rx: float, ry: float, layout: Tim
                 if ui_state is not None:
                     ui_state.set_status(f"'{item.comp_name}' Alpha -> {'RGBA (Transparent)' if item.transparent else 'RGB'}")
             elif cols["res"] <= rx < cols["rng"]:
-                try:
-                    bpy.ops.motion_layers.blender_render_settings("INVOKE_DEFAULT", comp_name=item.comp_name)
-                except Exception:
-                    pass
+                _PENDING_RENDER_SETTINGS_COMP = item.comp_name
             elif cols["rng"] <= rx <= cols["rng"] + 80:
                 item.use_work_area = not item.use_work_area
                 if item.status in ("DONE", "ERROR"):
@@ -1241,9 +1273,16 @@ def _draw_timeline_action_bar(scene, layout: TimelineLayout, ui_state: ae_studio
         draw_rounded_rect_outline(bx, y + 7, bw, 20, 3.0, AE_BLUE_BRIGHT if is_on else AE_BORDER_SUB)
         draw_text(bx + 5, y + 12, lbl, size=8, color=fg)
 
-    # Right side of Action Bar: compact Comp icon + name & resolution
+    # Right side of Action Bar: compact Comp icon + name, resolution & active frame range
     draw_comp_icon(layout.track_x + 12, y + BAR_H * 0.5, AE_TEXT_DIM)
-    draw_text(layout.track_x + 22, y + 12, f"{scene.name[:16]}  ·  {scene.render.resolution_x}x{scene.render.resolution_y}", size=8, color=AE_TEXT_DIM)
+    n_comp_f = max(1, layout.f_end - layout.f_start + 1)
+    draw_text(
+        layout.track_x + 22,
+        y + 12,
+        f"{scene.name[:16]}  ·  {scene.render.resolution_x}x{scene.render.resolution_y}  ·  F{layout.f_start}–F{layout.f_end} ({n_comp_f}f)",
+        size=8,
+        color=AE_TEXT_DIM,
+    )
 
 
 def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui_state: ae_studio_ui.StudioUIState | None = None) -> None:
@@ -1251,22 +1290,66 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
     ml = scene.motion_layers
     show_frames = bool(getattr(ml, "time_display_frames", False))
 
-    # Subtle ruler background separation (top time ticks + bottom work-area & green preview line)
-    draw_rect(layout.track_x, hy, layout.track_w, 8, (0.092, 0.092, 0.092, 1.0))
-    draw_line(layout.track_x, hy + 8, layout.region_w, hy + 8, (0.18, 0.18, 0.18, 0.9))
+    # Subtle ruler trough for the Comp Frame Range & Work Area sliders
+    draw_rect(layout.track_x, hy, layout.track_w, 11, (0.082, 0.086, 0.096, 1.0))
+    draw_line(layout.track_x, hy + 11, layout.region_w, hy + 11, (0.20, 0.21, 0.24, 0.95))
 
-    # Work area bar + REAL per-frame After Effects green RAM-preview cache bar!
+    # Darken out-of-range ruler regions (< frame_start or > frame_end)
+    rx_start = layout.frame_to_x(layout.f_start)
+    rx_end = layout.frame_to_x(layout.f_end)
+    if rx_start > layout.track_x:
+        w_pre = min(rx_start, float(layout.region_w)) - layout.track_x
+        if w_pre > 0.5:
+            draw_rect(layout.track_x, hy, w_pre, HEADER_H, (0.03, 0.032, 0.04, 0.58))
+    if rx_end < layout.region_w:
+        x_post = max(float(layout.track_x), rx_end)
+        w_post = float(layout.region_w) - x_post
+        if w_post > 0.5:
+            draw_rect(x_post, hy, w_post, HEADER_H, (0.03, 0.032, 0.04, 0.58))
+
+    # Hover detection for wide Comp Frame Range slider handles
+    hov_in_bar = (
+        ui_state is not None
+        and ui_state.floating_menu is None
+        and hy <= ui_state.hover_y <= hy + 12
+    )
+    hw_cap = 13.0
+    cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_cap, rx_start))
+    cx1 = max(cx0 + hw_cap, min(float(layout.region_w), rx_end))
+    # Outer wider grabbable Comp Frame Range slider bar (AE-style slightly wider slider)
+    if cx1 > cx0:
+        draw_rounded_rect(cx0, hy + 0.5, cx1 - cx0, 10.0, 2.0, (0.19, 0.21, 0.25, 0.92))
+        draw_rounded_rect_outline(cx0, hy + 0.5, cx1 - cx0, 10.0, 2.0, (0.34, 0.38, 0.44, 0.88))
+
+    # Inner Active Play / Work Area bar + REAL per-frame After Effects green RAM-preview cache bar!
     from . import ram_cache
     w_start = scene.frame_preview_start if scene.use_preview_range else scene.frame_start
     w_end = scene.frame_preview_end if scene.use_preview_range else scene.frame_end
-    wx0 = max(layout.track_x, layout.frame_to_x(w_start))
-    wx1 = min(layout.region_w, layout.frame_to_x(w_end))
+    wx0 = max(float(layout.track_x), layout.frame_to_x(w_start))
+    wx1 = min(float(layout.region_w), layout.frame_to_x(w_end))
     if wx1 > wx0:
-        draw_rect(wx0, hy + 1, wx1 - wx0, 6, COL_WORKAREA)
+        draw_rect(wx0, hy + 2.0, wx1 - wx0, 6.0, COL_WORKAREA)
         # Uncached dark trough under the green RAM preview strip
-        draw_rect(wx0, hy + 6.5, wx1 - wx0, 2.2, (0.055, 0.068, 0.060, 0.95))
-        draw_rect(wx0, hy + 1, 6, 8, AE_BLUE)
-        draw_rect(wx1 - 6, hy + 1, 6, 8, AE_BLUE)
+        draw_rect(wx0, hy + 8.0, wx1 - wx0, 2.2, (0.055, 0.068, 0.060, 0.95))
+        if scene.use_preview_range:
+            draw_rect(wx0, hy + 2.0, 6.0, 7.0, AE_BLUE)
+            draw_rect(wx1 - 6.0, hy + 2.0, 6.0, 7.0, AE_BLUE)
+
+    # Wide grabbable Comp Range end-cap bracket handles (13px wide, easy to grab!)
+    if layout.track_x - 2.0 <= rx_start <= layout.region_w:
+        hov_l = hov_in_bar and (cx0 - 2.0 <= ui_state.hover_x <= cx0 + hw_cap + 2.0)
+        lcol = (0.48, 0.82, 0.98, 1.0) if hov_l else (0.30, 0.62, 0.82, 0.95)
+        draw_rounded_rect(cx0, hy + 0.5, hw_cap, 10.0, 2.0, lcol)
+        # Double grip ridges inside bracket
+        draw_line(cx0 + 4.5, hy + 2.5, cx0 + 4.5, hy + 8.5, (0.08, 0.14, 0.20, 0.85))
+        draw_line(cx0 + 8.0, hy + 2.5, cx0 + 8.0, hy + 8.5, (0.08, 0.14, 0.20, 0.85))
+    if layout.track_x <= rx_end <= layout.region_w + 2.0:
+        ex_cap = max(float(layout.track_x), cx1 - hw_cap)
+        hov_r = hov_in_bar and (ex_cap - 2.0 <= ui_state.hover_x <= ex_cap + hw_cap + 2.0)
+        rcol = (1.0, 0.70, 0.34, 1.0) if hov_r else (0.92, 0.54, 0.20, 0.96)
+        draw_rounded_rect(ex_cap, hy + 0.5, hw_cap, 10.0, 2.0, rcol)
+        draw_line(ex_cap + 4.5, hy + 2.5, ex_cap + 4.5, hy + 8.5, (0.22, 0.10, 0.04, 0.88))
+        draw_line(ex_cap + 8.0, hy + 2.5, ex_cap + 8.0, hy + 8.5, (0.22, 0.10, 0.04, 0.88))
 
     # Bright AE green bar on every genuinely cached frame span
     frame_px = max(2.0, layout.track_w / max(1.0, layout.vis_span))
@@ -1274,14 +1357,14 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
         gx0 = max(layout.track_x, layout.frame_to_x(r0))
         gx1 = min(layout.region_w, layout.frame_to_x(r1) + frame_px)
         if gx1 > gx0:
-            draw_rect(gx0, hy + 6.5, gx1 - gx0, 2.2, COL_RAM_GREEN)
+            draw_rect(gx0, hy + 8.0, gx1 - gx0, 2.2, COL_RAM_GREEN)
 
     # Active caching progress tick (bright cyan-green) while progressive RAM Preview is caching
     c_stats = ram_cache.get_cache_stats(scene)
     if c_stats["is_caching"] and c_stats["caching_frame"] >= 0:
         cx_c = layout.frame_to_x(c_stats["caching_frame"])
         if layout.track_x <= cx_c <= layout.region_w:
-            draw_rect(cx_c, hy + 5.5, max(3.0, frame_px), 3.5, (0.35, 0.96, 0.65, 1.0))
+            draw_rect(cx_c, hy + 7.0, max(3.0, frame_px), 3.5, (0.35, 0.96, 0.65, 1.0))
 
     # Major + Minor Frame/Timecode tick marks (scales cleanly to any duration!)
     px_per_frame = layout.track_w / max(1.0, layout.vis_span)
@@ -1302,15 +1385,25 @@ def _draw_ruler_and_work_area(scene: bpy.types.Scene, layout: TimelineLayout, ui
     for f in range(first_tick, last_tick + 1, step):
         tx = layout.frame_to_x(f)
         if layout.track_x + 1 <= tx <= layout.region_w - 2:
-            draw_line(tx, hy + 8, tx, hy + 17, (0.40, 0.40, 0.40, 0.85))
-            draw_line(tx, FOOTER_H, tx, hy, (0.145, 0.145, 0.145, 0.55))
+            in_rng = (layout.f_start <= f <= layout.f_end)
+            tick_col = (0.40, 0.40, 0.40, 0.85) if in_rng else (0.24, 0.24, 0.26, 0.55)
+            lbl_col = AE_TEXT_DIM if in_rng else (0.36, 0.37, 0.40, 0.65)
+            draw_line(tx, hy + 11, tx, hy + 19, tick_col)
+            draw_line(tx, FOOTER_H, tx, hy, (0.145, 0.145, 0.145, 0.55 if in_rng else 0.28))
             lbl = ae_studio_ui.format_ruler_tick(f, fps, show_frames=show_frames)
-            draw_text(tx + 3, hy + 13, lbl, size=8, color=AE_TEXT_DIM)
+            draw_text(tx + 3, hy + 14, lbl, size=8, color=lbl_col)
         if minor_step > 0 and minor_step * px_per_frame >= 6.0:
             for k in range(1, sub_div):
                 mx = layout.frame_to_x(f + k * minor_step)
                 if layout.track_x + 1 <= mx <= layout.region_w - 2:
-                    draw_line(mx, hy + 8, mx, hy + 12, (0.28, 0.28, 0.28, 0.75))
+                    draw_line(mx, hy + 11, mx, hy + 15, (0.28, 0.28, 0.28, 0.75))
+
+    # Crisp Comp Start & Comp End boundary hairlines on the ruler
+    if layout.track_x <= rx_start <= layout.region_w:
+        draw_line(rx_start, hy, rx_start, hy + HEADER_H, (0.36, 0.72, 0.88, 0.85))
+    if layout.track_x <= rx_end <= layout.region_w:
+        end_col = (0.96, 0.56, 0.22, 0.96)
+        draw_line(rx_end, hy, rx_end, hy + HEADER_H, end_col)
 
     # Hover preview hairline + time pill when cursor is over the ruler
     if (
@@ -1338,10 +1431,11 @@ def _draw_layer_row(scene: bpy.types.Scene, layout: TimelineLayout, row: dict) -
     h = row["h"]
 
     is_active = (idx == ml.active_layer_index)
-    bg = COL_ROW_ACTIVE if is_active else (COL_ROW_EVEN if idx % 2 == 0 else COL_ROW_ODD)
+    is_selected = is_active or (idx in _SELECTED_LAYERS)
+    bg = COL_ROW_ACTIVE if is_selected else (COL_ROW_EVEN if idx % 2 == 0 else COL_ROW_ODD)
     draw_rect(0, y_bot, layout.region_w, h, bg)
-    if is_active:
-        draw_rect(0, y_bot, 2.5, h, AE_BLUE_BRIGHT)
+    if is_selected:
+        draw_rect(0, y_bot, 2.5, h, AE_BLUE_BRIGHT if is_active else AE_BLUE)
     draw_line(0, y_bot, layout.region_w, y_bot, (0.145, 0.155, 0.185, 0.85))
 
     cy = y_bot + 7
@@ -1432,6 +1526,8 @@ _PROP_SPECS = {
     "rotation": (0.5, -3600.0, 3600.0, "{:.1f}\u00b0"),
     "opacity": (0.5, 0.0, 100.0, "{:.0f}%"),
     "trim_end": (0.5, 0.0, 100.0, "{:.0f}%"),
+    "gp_write_on_start": (0.5, 0.0, 100.0, "{:.0f}%"),
+    "gp_write_on_end": (0.5, 0.0, 100.0, "{:.0f}%"),
 }
 
 
@@ -1612,6 +1708,7 @@ def _draw_prop_row(scene: bpy.types.Scene, layout: TimelineLayout, row: dict, ui
 # ---------------------------------------------------------------------------
 
 _SELECTED_KEYFRAMES: set[tuple[int, str, int]] = set()
+_SELECTED_LAYERS: set[int] = set()
 _SELECTED_TIMELINE_ITEM: dict = {}
 
 
@@ -1623,12 +1720,21 @@ def clear_keyframe_selection() -> None:
     _SELECTED_KEYFRAMES.clear()
 
 
+def get_selected_layers() -> set[int]:
+    return set(_SELECTED_LAYERS)
+
+
+def clear_layer_selection() -> None:
+    _SELECTED_LAYERS.clear()
+
+
 def get_selected_timeline_item() -> dict:
     return dict(_SELECTED_TIMELINE_ITEM)
 
 
 def clear_timeline_selection() -> None:
     _SELECTED_KEYFRAMES.clear()
+    _SELECTED_LAYERS.clear()
     _SELECTED_TIMELINE_ITEM.clear()
 
 
@@ -1652,6 +1758,33 @@ def _collect_keyframes_in_rect(scene, layout: TimelineLayout, x0: float, y0: flo
             kx = layout.frame_to_x(kf)
             if rx0 <= kx <= rx1:
                 hits.add((idx, dp, int(kf)))
+    return hits
+
+
+def _collect_layers_in_rect(scene, layout: TimelineLayout, x0: float, y0: float, x1: float, y1: float) -> set[int]:
+    """Return all layer indices whose row (left panel) or layer bar (right track) intersects [x0..x1] x [y0..y1]."""
+    rx0, rx1 = min(x0, x1), max(x0, x1)
+    ry0, ry1 = min(y0, y1), max(y0, y1)
+    ml = scene.motion_layers
+    hits: set[int] = set()
+    for row in layout.rows:
+        if row["kind"] != "LAYER":
+            continue
+        if row["y_top"] < ry0 or row["y_bot"] > ry1:
+            continue
+        idx = row["layer_index"]
+        if not (0 <= idx < len(ml.layers)):
+            continue
+        # Marquee overlapping the left layer-list panel selects the layer row directly
+        if rx0 < layout.left_w:
+            hits.add(idx)
+            continue
+        # Marquee in the right track area selects any layer whose duration bar overlaps [rx0..rx1]
+        layer = ml.layers[idx]
+        bx0 = layout.frame_to_x(layer.in_frame)
+        bx1 = layout.frame_to_x(layer.out_frame)
+        if bx1 >= rx0 and bx0 <= rx1:
+            hits.add(idx)
     return hits
 
 
@@ -1829,17 +1962,22 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     layer_manager.reorder_layer(scene, src, dst)
             elif active_mode == "BOX_SELECT":
                 if not drag_state.get("moved"):
-                    # Simple click on empty track space: clear keyframe selection (unless Shift) & snap CTI!
+                    # Simple click on empty space: clear selection (unless Shift) & snap CTI if on track!
                     if not drag_state.get("additive"):
                         _SELECTED_KEYFRAMES.clear()
-                    f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(lrx)))
-                    scene.frame_set(f)
+                        _SELECTED_LAYERS.clear()
+                    if lrx >= layout.track_x:
+                        f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(lrx)))
+                        scene.frame_set(f)
                 elif ui_state is not None:
-                    cnt = len(_SELECTED_KEYFRAMES)
-                    if cnt > 0:
-                        ui_state.set_status(f"Selected {cnt} keyframe(s) — drag to move, F9 Easy Ease, Del to delete")
+                    kf_cnt = len(_SELECTED_KEYFRAMES)
+                    ly_cnt = len(_SELECTED_LAYERS)
+                    if kf_cnt > 0:
+                        ui_state.set_status(f"Selected {kf_cnt} keyframe(s) — drag to move, F9 Easy Ease, Del to delete")
+                    elif ly_cnt > 0:
+                        ui_state.set_status(f"Selected {ly_cnt} layer(s) — drag bars to move, Del to delete")
                     else:
-                        ui_state.set_status("Cleared keyframe selection")
+                        ui_state.set_status("Cleared selection")
             drag_state.clear()
             return True
 
@@ -1858,6 +1996,28 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 dx = lrx - drag_state["start_mx"]
                 df = -dx * (layout.vis_span / max(1.0, float(layout.track_w)))
                 ml.timeline_scroll_x = drag_state["orig_scroll_x"] + df
+            elif active_mode == "COMP_START":
+                vis_s = float(drag_state.get("orig_vis_start", layout.vis_start))
+                vis_sp = max(1.0, float(drag_state.get("orig_vis_span", layout.vis_span)))
+                t_f = (lrx - layout.track_x) / max(1.0, float(layout.track_w))
+                f = max(0, min(scene.frame_end - 1, int(round(vis_s + t_f * vis_sp))))
+                scene.frame_start = f
+                if scene.frame_current < f:
+                    scene.frame_set(f)
+                if ui_state is not None:
+                    ui_state.set_status(f"Comp Frame Range: F{scene.frame_start}–F{scene.frame_end} ({scene.frame_end - scene.frame_start + 1}f)")
+            elif active_mode == "COMP_END":
+                vis_s = float(drag_state.get("orig_vis_start", layout.vis_start))
+                vis_sp = max(1.0, float(drag_state.get("orig_vis_span", layout.vis_span)))
+                t_f = (lrx - layout.track_x) / max(1.0, float(layout.track_w))
+                f = max(scene.frame_start + 1, int(round(vis_s + t_f * vis_sp)))
+                scene.frame_end = f
+                if scene.frame_current > f:
+                    scene.frame_set(f)
+                if scene.use_preview_range and scene.frame_preview_end > f:
+                    scene.frame_preview_end = f
+                if ui_state is not None:
+                    ui_state.set_status(f"Comp Frame Range: F{scene.frame_start}–F{scene.frame_end} ({scene.frame_end - scene.frame_start + 1}f)")
             elif active_mode == "WORK_START":
                 scene.use_preview_range = True
                 f = max(scene.frame_start, min(scene.frame_preview_end - 1, layout.x_to_frame(lrx)))
@@ -1873,14 +2033,28 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     if math.hypot(lrx - drag_state["start_x"], lry - drag_state["start_y"]) > 3.0:
                         drag_state["moved"] = True
                 if drag_state.get("moved"):
-                    hits = _collect_keyframes_in_rect(
+                    kf_hits = _collect_keyframes_in_rect(
                         scene, layout,
                         drag_state["start_x"], drag_state["start_y"],
                         lrx, lry,
                     )
-                    base = drag_state.get("orig_sel", set()) if drag_state.get("additive") else set()
+                    ly_hits = _collect_layers_in_rect(
+                        scene, layout,
+                        drag_state["start_x"], drag_state["start_y"],
+                        lrx, lry,
+                    )
+                    additive = bool(drag_state.get("additive"))
+                    base_kf = drag_state.get("orig_sel", set()) if additive else set()
+                    base_ly = drag_state.get("orig_layers", set()) if additive else set()
                     _SELECTED_KEYFRAMES.clear()
-                    _SELECTED_KEYFRAMES.update(base | hits)
+                    _SELECTED_KEYFRAMES.update(base_kf | kf_hits)
+                    if not kf_hits:
+                        _SELECTED_LAYERS.clear()
+                        _SELECTED_LAYERS.update(base_ly | ly_hits)
+                        if _SELECTED_LAYERS:
+                            ml.active_layer_index = min(_SELECTED_LAYERS)
+                    elif not additive:
+                        _SELECTED_LAYERS.clear()
             elif active_mode == "KEYFRAME_DRAG":
                 new_f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(lrx)))
                 old_f = drag_state["cur_frame"]
@@ -1897,9 +2071,17 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                         scene.frame_set(new_f)
             elif active_mode in ("BAR_MOVE", "BAR_TRIM_IN", "BAR_TRIM_OUT"):
                 idx = drag_state["layer_index"]
-                if 0 <= idx < len(ml.layers):
+                df = layout.x_to_frame(lrx) - drag_state["start_frame"]
+                multi_orig = drag_state.get("multi_orig") if active_mode == "BAR_MOVE" else None
+                if multi_orig:
+                    for li, (oi, oo) in multi_orig.items():
+                        if 0 <= li < len(ml.layers):
+                            ml.layers[li].in_frame = oi + df
+                            ml.layers[li].out_frame = oo + df
+                    layer_manager.sync_all_visibility(scene)
+                    effects_engine.sync_adjustment_compositor_for_frame(scene, scene.frame_current)
+                elif 0 <= idx < len(ml.layers):
                     layer = ml.layers[idx]
-                    df = layout.x_to_frame(lrx) - drag_state["start_frame"]
                     if active_mode == "BAR_MOVE":
                         layer.in_frame = drag_state["orig_in"] + df
                         layer.out_frame = drag_state["orig_out"] + df
@@ -1925,6 +2107,23 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
         "_panel_mode": panel_mode,
     }
     in_rq = (panel_mode == "RENDER_QUEUE")
+
+    # Right-click in Timeline opens the AE New Layer / Layer Actions context menu!
+    if not in_rq and event.type == "RIGHTMOUSE" and event.value == "PRESS":
+        for row in layout.rows:
+            if row["kind"] == "LAYER" and row["y_bot"] <= ry <= row["y_top"]:
+                r_idx = row["layer_index"]
+                if 0 <= r_idx < len(ml.layers):
+                    ml.active_layer_index = r_idx
+                    if r_idx not in _SELECTED_LAYERS:
+                        _SELECTED_LAYERS.clear()
+                        _SELECTED_LAYERS.add(r_idx)
+                break
+        if ui_state is not None:
+            win_rx = min(rx + layout.origin_x, max(8.0, float(lw) - 270.0))
+            win_ry = min(float(lh) - 12.0, max(ry + layout.origin_y, 310.0))
+            ae_studio_ui.open_top_menu(context, "TIMELINE_CTX", win_rx, win_ry, ui_state)
+        return True
 
     # Scroll & Zoom
     if event.type in ("WHEELUPMOUSE", "WHEELDOWNMOUSE"):
@@ -2029,7 +2228,18 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 layer_manager.duplicate_layer(scene, ml.active_layer_index)
                 return True
             elif 258 <= rx <= 290 and 290 <= layout.left_w - 6:
-                layer_manager.delete_layer(scene, ml.active_layer_index)
+                sel_l = sorted(_SELECTED_LAYERS, reverse=True)
+                if len(sel_l) > 1:
+                    cnt = 0
+                    for li in sel_l:
+                        if 0 <= li < len(ml.layers) and layer_manager.delete_layer(scene, li):
+                            cnt += 1
+                    clear_timeline_selection()
+                    if ui_state is not None:
+                        ui_state.set_status(f"Deleted {cnt} layers")
+                elif 0 <= ml.active_layer_index < len(ml.layers):
+                    layer_manager.delete_layer(scene, ml.active_layer_index)
+                    clear_timeline_selection()
                 return True
 
             # Transform reveal pills: All | A | P | S | R | T | U
@@ -2047,6 +2257,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                         act_layer.show_rotation = True
                         act_layer.show_opacity = True
                         act_layer.show_trim = (act_layer.layer_type == "SHAPE")
+                        act_layer.show_write_on = (act_layer.layer_type == "GREASE_PENCIL")
                         ui_state.set_status(f"{act_layer.name}: All Transform properties")
                     elif key == "M":
                         bpy.ops.motion_layers.reveal_property(prop_key="M")
@@ -2073,16 +2284,47 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 drag_state.update({**_frame_meta, "mode": "SCRUB"})
             return True
 
-        # 3. Ruler & Draggable Work Area handles (clicking anywhere in ruler snaps CTI immediately!)
+        # 3. Ruler & Draggable Comp Frame Range + Work Area handles (clicking anywhere else in ruler snaps CTI!)
         if layout.header_y <= ry < layout.bar_y and rx >= layout.track_x:
+            hw_cap = 13.0
+            rx_start = layout.frame_to_x(layout.f_start)
+            rx_end = layout.frame_to_x(layout.f_end)
+            cx0 = max(float(layout.track_x), min(float(layout.region_w) - hw_cap, rx_start))
+            cx1 = max(cx0 + hw_cap, min(float(layout.region_w), rx_end))
+            ex_cap = max(float(layout.track_x), cx1 - hw_cap)
+
             w_start = scene.frame_preview_start if scene.use_preview_range else scene.frame_start
             w_end = scene.frame_preview_end if scene.use_preview_range else scene.frame_end
             wx0 = layout.frame_to_x(w_start)
             wx1 = layout.frame_to_x(w_end)
-            if ry <= layout.header_y + 8 and abs(rx - wx0) <= 6:
-                drag_state.update({**_frame_meta, "mode": "WORK_START"})
-            elif ry <= layout.header_y + 8 and abs(rx - wx1) <= 6:
-                drag_state.update({**_frame_meta, "mode": "WORK_END"})
+
+            if ry <= layout.header_y + 12:
+                if getattr(event, "alt", False) and (cx0 - 2.0 <= rx <= cx0 + hw_cap + 2.0):
+                    drag_state.update({**_frame_meta, "mode": "WORK_START"})
+                elif getattr(event, "alt", False) and (ex_cap - 2.0 <= rx <= ex_cap + hw_cap + 2.0):
+                    drag_state.update({**_frame_meta, "mode": "WORK_END"})
+                elif scene.use_preview_range and abs(rx - wx0) <= 7.0 and abs(wx0 - cx0) > hw_cap:
+                    drag_state.update({**_frame_meta, "mode": "WORK_START"})
+                elif scene.use_preview_range and abs(rx - wx1) <= 7.0 and abs(wx1 - cx1) > hw_cap:
+                    drag_state.update({**_frame_meta, "mode": "WORK_END"})
+                elif cx0 - 2.0 <= rx <= cx0 + hw_cap + 2.0:
+                    drag_state.update({
+                        **_frame_meta,
+                        "mode": "COMP_START",
+                        "orig_vis_start": layout.vis_start,
+                        "orig_vis_span": layout.vis_span,
+                    })
+                elif ex_cap - 2.0 <= rx <= ex_cap + hw_cap + 2.0:
+                    drag_state.update({
+                        **_frame_meta,
+                        "mode": "COMP_END",
+                        "orig_vis_start": layout.vis_start,
+                        "orig_vis_span": layout.vis_span,
+                    })
+                else:
+                    f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(rx)))
+                    scene.frame_set(f)
+                    drag_state.update({**_frame_meta, "mode": "SCRUB"})
             else:
                 f = max(scene.frame_start, min(scene.frame_end, layout.x_to_frame(rx)))
                 scene.frame_set(f)
@@ -2302,7 +2544,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                             })
                             scene.frame_set(int(kf))
                             return True
-                    # Empty property track space: drag to Box Select keyframes (or click to clear & snap CTI!)
+                    # Empty property track space: drag to Box Select keyframes & layers (or click to clear & snap CTI!)
                     drag_state.update({
                         **_frame_meta,
                         "mode": "BOX_SELECT",
@@ -2313,13 +2555,35 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                         "moved": False,
                         "additive": bool(getattr(event, "shift", False)),
                         "orig_sel": set(_SELECTED_KEYFRAMES),
+                        "orig_layers": set(_SELECTED_LAYERS),
                     })
                 return True
 
             # LAYER ROW clicks
+            is_mod_toggle = bool(getattr(event, "shift", False) or getattr(event, "ctrl", False))
+            bx0_hit = layout.frame_to_x(layer.in_frame)
+            bx1_hit = layout.frame_to_x(layer.out_frame)
+            keep_multi_bar = (
+                not is_mod_toggle
+                and rx >= layout.track_x
+                and bx0_hit <= rx <= bx1_hit
+                and idx in _SELECTED_LAYERS
+                and len(_SELECTED_LAYERS) > 1
+            )
+            prev_active = ml.active_layer_index
             ml.active_layer_index = idx
             _SELECTED_TIMELINE_ITEM.clear()
             _SELECTED_KEYFRAMES.clear()
+            if is_mod_toggle:
+                if not _SELECTED_LAYERS and 0 <= prev_active < len(ml.layers):
+                    _SELECTED_LAYERS.add(prev_active)
+                if idx in _SELECTED_LAYERS and len(_SELECTED_LAYERS) > 1:
+                    _SELECTED_LAYERS.discard(idx)
+                else:
+                    _SELECTED_LAYERS.add(idx)
+            elif not keep_multi_bar:
+                _SELECTED_LAYERS.clear()
+                _SELECTED_LAYERS.add(idx)
             if layer.object_ref is not None:
                 try:
                     for o in scene.objects:
@@ -2354,6 +2618,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                         layer.show_rotation = True
                         layer.show_opacity = True
                         layer.show_trim = (layer.layer_type == "SHAPE")
+                        layer.show_write_on = (layer.layer_type == "GREASE_PENCIL")
                 elif layout.left_w - 230 <= rx <= layout.left_w - 204:
                     layer.effects_enabled = not layer.effects_enabled
                     effects_engine.rebuild_layer_material(scene, layer)
@@ -2381,7 +2646,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                         comp_manager.switch_composition(context, layer.precomp_scene)
                         if ui_state is not None:
                             ui_state.set_status(f"Opened Pre-Comp '{layer.precomp_scene.name}'")
-                    else:
+                    elif not is_mod_toggle:
                         drag_state.update({**_frame_meta, "mode": "REORDER", "layer_index": idx, "target_index": idx})
                 return True
 
@@ -2393,8 +2658,8 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                 drag_state.update({**_frame_meta, "mode": "SCRUB"})
                 return True
 
-            bx0 = layout.frame_to_x(layer.in_frame)
-            bx1 = layout.frame_to_x(layer.out_frame)
+            bx0 = bx0_hit
+            bx1 = bx1_hit
             if abs(rx - bx0) <= 8:
                 drag_state.update({
                     **_frame_meta,
@@ -2414,6 +2679,11 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     "orig_out": layer.out_frame,
                 })
             elif bx0 <= rx <= bx1:
+                multi_orig = {}
+                if len(_SELECTED_LAYERS) > 1 and idx in _SELECTED_LAYERS:
+                    for li in _SELECTED_LAYERS:
+                        if 0 <= li < len(ml.layers):
+                            multi_orig[li] = (ml.layers[li].in_frame, ml.layers[li].out_frame)
                 drag_state.update({
                     **_frame_meta,
                     "mode": "BAR_MOVE",
@@ -2421,6 +2691,7 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     "start_frame": layout.x_to_frame(rx),
                     "orig_in": layer.in_frame,
                     "orig_out": layer.out_frame,
+                    "multi_orig": multi_orig,
                 })
             else:
                 drag_state.update({
@@ -2433,22 +2704,23 @@ def handle_timeline_event(context, event, rx: float, ry: float, region, drag_sta
                     "moved": False,
                     "additive": bool(getattr(event, "shift", False)),
                     "orig_sel": set(_SELECTED_KEYFRAMES),
+                    "orig_layers": set(_SELECTED_LAYERS),
                 })
             return True
 
-        # 5. Empty track area below all rows: drag to Box Select keyframes (or click to snap CTI!)
-        if rx >= layout.track_x:
-            drag_state.update({
-                **_frame_meta,
-                "mode": "BOX_SELECT",
-                "start_x": rx,
-                "start_y": ry,
-                "cur_x": rx,
-                "cur_y": ry,
-                "moved": False,
-                "additive": bool(getattr(event, "shift", False)),
-                "orig_sel": set(_SELECTED_KEYFRAMES),
-            })
-            return True
+        # 5. Empty area below all rows (left layer list OR right track): drag to Box Select layers & keyframes!
+        drag_state.update({
+            **_frame_meta,
+            "mode": "BOX_SELECT",
+            "start_x": rx,
+            "start_y": ry,
+            "cur_x": rx,
+            "cur_y": ry,
+            "moved": False,
+            "additive": bool(getattr(event, "shift", False)),
+            "orig_sel": set(_SELECTED_KEYFRAMES),
+            "orig_layers": set(_SELECTED_LAYERS),
+        })
+        return True
 
     return True

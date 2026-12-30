@@ -188,6 +188,11 @@ class ML_OT_edit_color_popup(Operator):
     def draw(self, context):
         layout = self.layout
         ml = context.scene.motion_layers
+        if self.prop_name == "gp_brush_color" and hasattr(ml, "gp_brush_color"):
+            layout.label(text="Paint Brush Color", icon="BRUSH_DATA")
+            layout.template_color_picker(ml, "gp_brush_color", value_slider=True)
+            layout.prop(ml, "gp_brush_color", text="")
+            return
         idx = ml.active_layer_index if self.layer_index < 0 else self.layer_index
         if not (0 <= idx < len(ml.layers)):
             return
@@ -1784,6 +1789,45 @@ class ML_OT_studio_menu_action(Operator):
         return {"FINISHED"}
 
 
+class ML_OT_gp_enter_native_draw(Operator):
+    """Switch to Blender's native Grease Pencil Draw Mode on the active Paint layer (or sync native strokes)"""
+    bl_idname = "motion_layers.gp_enter_native_draw"
+    bl_label = "Native Grease Pencil Draw Mode"
+    bl_options = {"REGISTER", "UNDO"}
+
+    sync_only: BoolProperty(name="Sync Native Strokes Only", default=False)
+
+    def execute(self, context):
+        from . import gp_paint, workspace_ui
+        scene = context.scene
+        ml = scene.motion_layers
+        layer = layer_manager.get_active_layer(scene)
+        if layer is None or layer.layer_type != "GREASE_PENCIL":
+            layer = layer_manager.create_layer(scene, "GREASE_PENCIL", name="Paint Layer")
+        if self.sync_only:
+            cnt = gp_paint.sync_from_native_gp(scene, layer)
+            msg = f"Synced {cnt} native GP stroke(s) into '{layer.name}'"
+            workspace_ui._UI_STATE.set_status(msg)
+            self.report({"INFO"}, msg)
+            return {"FINISHED"}
+        obj = layer.object_ref
+        if obj is not None:
+            try:
+                for o in scene.objects:
+                    o.select_set(False)
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+                # Exit Motion Studio modal cleanly so Blender's native GP Draw Mode receives full tablet/brush input
+                if ml.is_studio_mode:
+                    bpy.ops.motion_layers.switch_mode(target_mode="BLENDER")
+                mode_id = "PAINT_GREASE_PENCIL" if getattr(obj, "type", "") == "GREASEPENCIL" else "PAINT_GPENCIL"
+                bpy.ops.object.mode_set(mode=mode_id)
+                self.report({"INFO"}, f"Entered native Grease Pencil Draw Mode on '{layer.name}' — switch back to Motion Studio & click Sync when done")
+            except Exception as exc:
+                self.report({"WARNING"}, f"Could not enter native GP Draw Mode: {exc}")
+        return {"FINISHED"}
+
+
 CLASSES = (
     ML_OT_add_layer,
     ML_OT_add_media_layer,
@@ -1831,6 +1875,7 @@ CLASSES = (
     ML_OT_render_queue_clear_done,
     ML_OT_project_folder_rename,
     ML_OT_studio_menu_action,
+    ML_OT_gp_enter_native_draw,
 )
 
 
